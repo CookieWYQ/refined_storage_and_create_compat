@@ -29,6 +29,7 @@ import cretae.cookiewyq.rs_create_compat.data.SequencePatternData.UnitData;
 import cretae.cookiewyq.rs_create_compat.network.CompletionBannerPayload;
 import cretae.cookiewyq.rs_create_compat.network.SequenceExecutionChamberNetworkNode;
 import cretae.cookiewyq.rs_create_compat.report.CompatCompletionSender;
+import cretae.cookiewyq.rs_create_compat.support.AssemblyPatternIndex;
 import cretae.cookiewyq.rs_create_compat.support.AssemblyWatchdog;
 import cretae.cookiewyq.rs_create_compat.support.BlockContentReleaser;
 import cretae.cookiewyq.rs_create_compat.support.RsccAssemblyDebug;
@@ -87,6 +88,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.Set;
 
 /**
@@ -650,6 +652,32 @@ public class SequenceExecutionChamberBlockEntity
      */
     private long startCapacityProbeTick = Long.MIN_VALUE;
     private final Map<String, Long> startCapacityProbeCache = new HashMap<>();
+
+    // ==================== 「优先使用中间产物」的名额抵扣（第 143 轮，2026-12-11） ====================
+    /**
+     * 「复用抵扣」的卡死阀观察起点（配方 id → tick）：本仓正在用「网络里已有的过渡件」抵扣开件名额，
+     * 若连续 {@link #REUSE_CREDIT_STALL_TICKS} tick 既没有在制件、订单剩余量也没变化 ⇒ 认为那批
+     * 过渡件<b>推不动</b>（机器没配 / 步骤不归任何在线仓 / 件本身坏掉），立刻撤掉抵扣先放一件，
+     * 绝不让「优先复用」把订单卡死。
+     */
+    private final Map<String, Long> reuseCreditStallSinceTick = new HashMap<>();
+    /** 卡死阀观察起点那一刻的订单剩余量（配方 id → R）；{@code R} 变小 = 有交付进展。 */
+    private final Map<String, Long> reuseCreditStallRemaining = new HashMap<>();
+    /** 卡死阀触发后的静音截止 tick（配方 id → tick）：静音期内不抵扣名额，给起步原料一条活路。 */
+    private final Map<String, Long> reuseCreditMuteUntilTick = new HashMap<>();
+    /**
+     * 抵扣的「粘性下限」（配方 id → 件数）：件被从网络拉走加工时，网络存量会掉到 0，
+     * 若抵扣跟着掉到 0 ⇒ 名额重新变大 ⇒ 又开一批起步原料（本 bug 的变体）。因此在订单剩余量 R
+     * 还没变小（= 还没有交付进展）之前，抵扣至少保持首次观察到的深度；R 一变就重置。
+     */
+    private final Map<String, Long> reuseCreditFloor = new HashMap<>();
+    /** 上述粘性下限对应的订单剩余量 R（配方 id → R）。 */
+    private final Map<String, Long> reuseCreditFloorRemaining = new HashMap<>();
+    /** 卡死阀告警去重（每条配方每次触发都必然伴随一次「静音」，因此不需要额外的永久去重集合）。 */
+    private static final long REUSE_CREDIT_STALL_TICKS = 600L;
+    private static final long REUSE_CREDIT_MUTE_TICKS = 1200L;
+    /** 重复订单告警去重（「目标资源 + 数量」签名；同一签名每次会话只告警一次）。 */
+    private final Set<String> duplicateOrderWarned = new HashSet<>();
 
     /**
      * 「本网络全部执行舱」快照的每 tick 缓存（跨执行舱在制件计数用；只读）。
@@ -1803,6 +1831,26 @@ public class SequenceExecutionChamberBlockEntity
         return autocrafting != null && !autocrafting.getStatuses().isEmpty();
     }
 
+    /**
+     * 只读：任务表此刻是否<b>可读</b>（节点仍挂在某个网络上）。
+     *
+     * <p>第 144 轮 B 项：结束边沿只在「可读」时才允许成立 —— 节点瞬时不挂网络（网络图重建）
+     * 时无法区分「真的没有任务」与「读不到」，后者若被当成结束就会误触发残留回流
+     * （用户实测「任务跑着跑着整条线突然不动」）。</p>
+     *
+     * <p><b>为什么自动合成组件为空也算「可读」</b>：网络里没有任何自动合成组件 = 结构上
+     * 不可能存在任务（这是确定状态，不是瞬时读失败）；如果把它也当成不可读，玩家拆掉样板库 /
+     * 自动合成器后本仓残留将永远无法回流。真正的瞬态（组件在图重建中短暂缺失）会由
+     * {@link #BUS_GATE_END_CONFIRM} 连续确认挡住（3 次复查 = 1.5 秒）。</p>
+     */
+    private boolean isTaskTableReadable() {
+        final Level level = getLevel();
+        if (level == null || level.isClientSide()) {
+            return false;
+        }
+        return getNode().getNetworkOrNull() != null;
+    }
+
     /** 本仓相关任务状态：没有相关任务。 */
     private static final int RELEVANCE_NONE = 0;
     /** 本仓相关任务状态：至少有一条<b>活跃</b>（未被挂起）的相关任务。 */
@@ -1849,6 +1897,9 @@ public class SequenceExecutionChamberBlockEntity
         final Set<Fluid> relatedFluids = inputCategoryFluids();
         boolean sawSuspended = false;
         for (final TaskStatus status : statuses) {
+            if (!isLiveTask(status)) {
+                continue; // 已收尾 / 已取消（RETURNING / COMPLETED）：不再算「相关任务在跑」（第 144 轮）
+            }
             if (!isRelatedResource(status.info().resource(), related, relatedFluids)
                 && !hasRelatedItem(status, related, relatedFluids)) {
                 continue;
@@ -1878,6 +1929,32 @@ public class SequenceExecutionChamberBlockEntity
                                              final Set<Fluid> fluids) {
         return (resource instanceof final ItemResource item && items.contains(item.item()))
             || (resource instanceof final FluidResource fluid && fluids.contains(fluid.fluid()));
+    }
+
+    /**
+     * <b>只读</b>：这条任务是否还<b>真的「在做」</b>，可以当作本仓的订单 / 相关任务。
+     *
+     * <h2>为什么必须排除 RETURNING_INTERNAL_STORAGE / COMPLETED（第 144 轮）</h2>
+     * <p>玩家在监视器里按原生「取消」时，RS 只做两件事（{@code TaskImpl#cancel}）：状态置
+     * {@code RETURNING_INTERNAL_STORAGE} + {@code cancelled = true}；任务<b>仍留在
+     * {@code getStatuses()} 里</b>，直到内部暂存还回网络、状态走到 {@code COMPLETED} 才被移除。
+     * 本仓此前只筛「挂起」，从不看状态，于是取消后仍按未完成订单继续起件 / 备料 / 生产：
+     * 正常网络下窗口是几个 work tick（默认 ≤ 9 tick），但若网络满、内部暂存还不回去，
+     * 这条任务可以长期停在 RETURNING —— 本仓就会为一条已经取消的订单持续消耗原料。
+     * 正常完成的任务同样会先经过 RETURNING，但它已交付满（remaining 已经是 0），排除它只是让收尾
+     * 更早、不会有任何副作用。</p>
+     *
+     * <p>{@code COMPLETED} 同理（任务只等 TaskContainer 下一轮移除）。判据只读状态字段，
+     * 不搬运任何资源、不改任务。</p>
+     */
+    private static boolean isLiveTask(final TaskStatus status) {
+        if (status == null || status.state() == null) {
+            return false;
+        }
+        return switch (status.state()) {
+            case READY, EXTRACTING_INITIAL_RESOURCES, RUNNING -> true;
+            case RETURNING_INTERNAL_STORAGE, COMPLETED -> false;
+        };
     }
 
     /**
@@ -2031,9 +2108,14 @@ public class SequenceExecutionChamberBlockEntity
             goals = conservativeGoalItems();
         }
         if (goals.isEmpty()) {
-            return false;
+            // 产物集合判不出来时，仍要认「父订单把本模组样板当子样板」这一条权威证据
+            // （第 144 轮 A 项：子样板进度与产物集合解析互不依赖）。
+            return hasChildPatternOrder();
         }
         for (final TaskStatus status : autocrafting.getStatuses()) {
+            if (!isLiveTask(status)) {
+                continue; // 已收尾 / 已取消：RS 只是还没从任务表移除，但它已经不再下料 / 不再认领产出
+            }
             if (!(status.info().resource() instanceof final ItemResource item) || !goals.contains(item.item())) {
                 continue;
             }
@@ -2051,7 +2133,104 @@ public class SequenceExecutionChamberBlockEntity
                 return true; // 有人在为本产线的产物 / 在制件下单，且该任务活跃
             }
         }
-        return false; // 没有任何为本产线下达的活跃订单 ⇒ 本仓绝不取料 / 投料 / 自动合成
+        // 没有任何「根产物命中本产线」的活跃订单：再查一次「本模组样板作为子样板」的订单
+        // （第 144 轮 A 项：上层配方把本模组序列装配件当原料时，任务根产物不是本产线产物）。
+        return hasChildPatternOrder();
+    }
+
+    /**
+     * 只读：网络里是否存在<b>以本模组外部样板为子样板 / root 样板</b>、且「计划迭代数 &gt; 已收迭代数」
+     * 的活跃任务（第 144 轮 A 项：父订单 / 子样板识别）。
+     *
+     * <p>数据链：样板库把 {@code Pattern#id() → 配方 id} 登记进 {@link AssemblyPatternIndex}；
+     * {@code RsccTaskDeliveredMixin} 把每个外部样板的 {@code planned / received} 镜像进
+     * {@link AssemblyWatchdog}；这里按「本仓负责的配方」反查样板 id 并把读数归属回配方。</p>
+     *
+     * <p><b>为什么不把它并进上面的逐任务循环</b>：上面循环按「任务根产物 ∈ 本产线产物集合」过滤，
+     * 父订单的根产物天然不满足；两套判据各自独立、互不放宽（子样板证据只说明「有人要本产线的件」，
+     * 绝不把「别人维持本产线投入物库存」误判成订单）。只读，不搬运任何资源。</p>
+     */
+    private boolean hasChildPatternOrder() {
+        final Level level = getLevel();
+        if (level == null || level.isClientSide()) {
+            return false;
+        }
+        final Network network = getNode().getNetworkOrNull();
+        if (network == null) {
+            return false;
+        }
+        final AutocraftingNetworkComponent autocrafting =
+            network.getComponent(AutocraftingNetworkComponent.class);
+        if (autocrafting == null) {
+            return false;
+        }
+        final Set<UUID> patternIds = ownedAssemblyPatternIds();
+        if (patternIds.isEmpty()) {
+            return false;
+        }
+        for (final TaskStatus status : autocrafting.getStatuses()) {
+            if (!isLiveTask(status)) {
+                continue;
+            }
+            if (AssemblyWatchdog.isSuspended(status.info().id().id())) {
+                continue; // 挂起 ≠ 在做（与 hasGoalTask / orderedRecipes 同一口径）
+            }
+            if (AssemblyWatchdog.patternRemaining(status.info().id().id(), patternIds) > 0L) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 只读：本仓负责的每条配方对应的全部样板对象 id 的并集（{@link AssemblyPatternIndex} 反查）。 */
+    private Set<UUID> ownedAssemblyPatternIds() {
+        final Set<UUID> result = new LinkedHashSet<>();
+        for (final String recipeId : ownedSteps().keySet()) {
+            result.addAll(AssemblyPatternIndex.patternIdsOf(recipeId));
+        }
+        return result;
+    }
+
+    /**
+     * 只读：这条配方的「子样板订单」此刻还差多少件（父订单把本模组样板当原料的场景）。
+     *
+     * @return {@code >= 0} = 还要交付这么多件（多个任务取<b>最大值</b>，与 {@code remainingOrderUnitsFor}
+     *         的「多笔任务取最大」同口径：后一笔会在前一笔交付满后自然接上，绝不同时按两笔开件）；
+     *         <b>{@code -1} = 没有任何可用的样板级进度</b>（样板库还没登记 / 非外部样板 / 读不到任务表）
+     *         —— 调用方退回既有口径
+     */
+    private long childOrderRemainingForRecipe(final String recipeId) {
+        final Level level = getLevel();
+        if (level == null || level.isClientSide() || recipeId == null || recipeId.isEmpty()) {
+            return -1L;
+        }
+        final Network network = getNode().getNetworkOrNull();
+        if (network == null) {
+            return -1L;
+        }
+        final AutocraftingNetworkComponent autocrafting =
+            network.getComponent(AutocraftingNetworkComponent.class);
+        if (autocrafting == null) {
+            return -1L;
+        }
+        final Set<UUID> patternIds = AssemblyPatternIndex.patternIdsOf(recipeId);
+        if (patternIds.isEmpty()) {
+            return -1L;
+        }
+        long best = -1L;
+        for (final TaskStatus status : autocrafting.getStatuses()) {
+            if (!isLiveTask(status)) {
+                continue;
+            }
+            if (AssemblyWatchdog.isSuspended(status.info().id().id())) {
+                continue;
+            }
+            final long remaining = AssemblyWatchdog.patternRemaining(status.info().id().id(), patternIds);
+            if (remaining >= 0L) {
+                best = Math.max(best, remaining);
+            }
+        }
+        return best;
     }
 
     /**
@@ -2112,11 +2291,13 @@ public class SequenceExecutionChamberBlockEntity
                 }
             }
         }
-        if (byRecipe.isEmpty()) {
-            return Set.of();
-        }
+        // 注意：即使 byRecipe 为空（单元样板没记配方 id）也不能提前返回 ——
+        // 第 144 轮 A 项的子样板判据走 ownedSteps() + AssemblyPatternIndex，与 byRecipe 无关。
         final Set<String> ordered = new LinkedHashSet<>();
         for (final TaskStatus status : autocrafting.getStatuses()) {
+            if (!isLiveTask(status)) {
+                continue; // 已收尾 / 已取消：不再算「这条配方有活跃订单」
+            }
             // 挂起 ≠ 在做（与 hasGoalTask 同一口径）
             if (AssemblyWatchdog.isSuspended(status.info().id().id())) {
                 continue;
@@ -2128,6 +2309,17 @@ public class SequenceExecutionChamberBlockEntity
                 if (taskTouches(status, entry.getValue())) {
                     ordered.add(entry.getKey());
                 }
+            }
+        }
+        // <b>第 144 轮 A 项：父订单 / 子样板</b>。上面的循环要求任务「根产物」命中本产线产物，
+        // 父订单的根产物是上层物品 ⇒ 永远不命中。这里按样板级进度补一条独立判据：
+        // 只要本仓某条配方对应的外部样板「计划迭代数 &gt; 已收迭代数」，这条配方就算有活跃订单。
+        for (final String recipeId : ownedSteps().keySet()) {
+            if (ordered.contains(recipeId)) {
+                continue;
+            }
+            if (childOrderRemainingForRecipe(recipeId) > 0L) {
+                ordered.add(recipeId);
             }
         }
         return ordered;
@@ -8210,8 +8402,21 @@ public class SequenceExecutionChamberBlockEntity
         final Set<Item> goalOnly = conservativeGoalItems();
         final Set<Item> orderScope = goalOnly.isEmpty() ? related : goalOnly;
         final Set<Fluid> relatedFluids = inputCategoryFluids();
+        // 第 144 轮 A 项：本仓负责的全部外部样板 id（父订单 / 子样板场景的样板级进度）。
+        final Set<UUID> myPatternIds = ownedAssemblyPatternIds();
         long best = -1L;
         for (final TaskStatus status : statuses) {
+            if (!isLiveTask(status)) {
+                continue; // 已收尾 / 已取消：不参与整仓剩余量推导（第 144 轮）
+            }
+            // <b>第 144 轮 A 项：样板级进度优先</b>（父订单的子样板任务根本不会命中下面的
+            // orderScope 判据，但它的「计划 − 已收」确实是本产线还要交付的件数）。
+            final long childRemaining = myPatternIds.isEmpty() ? -1L
+                : AssemblyWatchdog.patternRemaining(status.info().id().id(), myPatternIds);
+            if (childRemaining >= 0L) {
+                best = Math.max(best, childRemaining);
+                continue;
+            }
             if (orderScope != null
                 && !isRelatedResource(status.info().resource(), orderScope, relatedFluids)) {
                 continue; // 与「本仓订单」无关的任务（含投入物补给 / 别的机器在跑）不参与份额推导
@@ -8547,7 +8752,8 @@ public class SequenceExecutionChamberBlockEntity
         final long remaining = remainingOrderUnitsFor(recipeId);
         final long inFlight = inFlightUnitsForRecipe(recipeId);
         long budgetForLog = -1L; // 只给诊断用：这条配方的「开件预算」（判不出来 = -1）
-        final long capacity;
+        long reuseCreditUsed = 0L; // 只给诊断用：「优先使用中间产物」抵扣掉的名额（第 143 轮）
+        long capacity; // 非 final：第 143 轮「优先使用中间产物」会在 else 分支之后再扣一次复用抵扣
         // <b>2026-10-06 修正（`<= 0` → `< 0`，本轮「多开新件」的第二处成因）</b>：
         // {@code remaining} 现在有四种取值，语义各不相同，绝不能再混为一谈：
         //   * {@link #NO_ORDER_READABLE} = <b>读得到、但没有需求</b>（任务一条不剩 / 没有一条以本配方
@@ -8576,6 +8782,17 @@ public class SequenceExecutionChamberBlockEntity
             // 2026-11-08 新口径：必得 / 非必得同一个公式 —— allowed = R（严格），容量 = R − 跨舱在制件数；
             // p 只进诊断行、不参与判定（2026-11-08 起旧的「按期望轮次预开名额」写法已删除，见上方 javadoc ②）。
             capacity = allowed - inFlight;
+            // <b>第 143 轮（2026-12-11）：「优先使用中间产物」真正生效的位置</b>。
+            // 在制件口径 ③（{@link #inFlightBreakdownForRecipe} 的 pool）<b>只统计本模组的共享缓存池</b>
+            // （{@code RsccSharedCache}），普通磁盘 / 存储方块里遗留的本配方过渡件<b>完全不在其中</b>。
+            // 于是开启复用后，备料侧会把那些遗留件从网络拉来加工（中间产物类别），而名额仍按
+            // {@code R − inFlight} 从起步原料再开满 R 件 ⇒ <b>最终产量 = R + 复用件数</b>：
+            // 用户实测的「合成到目标数量了还不停、一直在发产物」。这里把「可被本仓继续推进的
+            // 网络过渡件」当作已占名额。<b>第 144 轮 E 项起抵扣恒开</b>（与复用开关无关）——
+            // 默认档同样会拉这些件来加工，不抵扣就会同样多开（见 {@link #reuseCreditFor}）。
+            // 卡死阀见 {@link #reuseCreditFor}：连续无进展会自动撤销抵扣，绝不让它把订单卡死。
+            reuseCreditUsed = reuseCreditFor(recipeId, allowed, inFlight);
+            capacity -= reuseCreditUsed;
         }
         final long result = Math.max(0L, capacity);
         // ---- 只读诊断：名额的完整现场读数（只在状态翻转时各打一行，绝不刷屏；不参与任何判定）----
@@ -8595,16 +8812,244 @@ public class SequenceExecutionChamberBlockEntity
                     : String.format(java.util.Locale.ROOT, "%.3f", chanceForLog));
             RsccAssemblyDebug.transition("capacity@" + RsccAssemblyDebug.at(worldPosition) + "#" + recipeId,
                 "R=" + remaining + ";D=" + deliveredForLog + ";I=" + inFlight + ";A=" + budgetForLog
-                    + ";C=" + result + ";P=" + pLog,
+                    + ";C=" + result + ";P=" + pLog + ";REUSE=" + reuseCreditUsed,
                 RsccAssemblyDebug.machine("chamber", worldPosition) + " capacity " + recipeId
                     + " remaining=" + remaining + " delivered=" + deliveredForLog
                     + " inflight=" + inFlight + "(reg=" + parts[0] + ",store=" + parts[1]
                     + ",pool=" + parts[2] + ",settled=" + parts[3] + ")"
-                    + " allowed=" + budgetForLog + " cap=" + result
+                    + " allowed=" + budgetForLog + " cap=" + result + " reuse=" + reuseCreditUsed
                     + " p=" + pLog + (guaranteedResult(recipeId) ? " guaranteed" : ""));
         }
         startCapacityProbeCache.put(recipeId, result);
         return result;
+    }
+
+    // ==================== 第 143 轮（2026-12-11）：「优先使用中间产物」= 名额抵扣 ====================
+
+    /**
+     * <b>只读</b>：这一刻「优先使用中间产物」应该抵扣掉多少个开件名额。
+     *
+     * <h2>为什么必须抵扣（用户实测：合成到目标数量了还不停）</h2>
+     * <p>在制件口径 ③（{@link #inFlightBreakdownForRecipe} 的 {@code pool}）只统计本模组
+     * <b>共享缓存池</b>里的过渡件；玩家存在<b>普通磁盘 / 存储方块</b>里的本配方过渡件不在其中。
+     * 开启 {@code /rs_create_compat reuse on} 后，备料侧会把那些遗留件从网络拉来继续加工
+     * （中间产物类别本就会参与备料），而名额仍按 {@code R − inFlight} 从起步原料再开满 R 件
+     * ⇒ 最终产量 = {@code R + 复用件数}：这就是「已经合成到目标数量、机器还在一直发产物」的成因。</p>
+     *
+     * <h2>语义</h2>
+     * <p><b>只抵扣「真的能推进」的件</b>（{@link #reusableNetworkTransitionalUnits}：带本配方进度组件、
+     * 且它的下一步归某台在线执行舱）。抵扣量不超过订单剩余量 R。
+     * <b>第 144 轮 E 项起抵扣恒开</b>：默认档下这些遗留件同样会被中间产物类别拉来加工、
+     * 同样占在制件数，因此必须进入名额账本（旧实现只有开关开启才抵扣 ⇒ 默认档多开）。
+     * 复用开关只保留「无订单时是否允许把遗留中间产物拉进产线」这一条真实语义。</p>
+     *
+     * <h2>卡死阀（为什么必须有）</h2>
+     * <p>「网络里有件」不等于「那件推得动」（机器被拆、步骤没归任何仓、件本身坏掉）。若抵扣之后
+     * 连续 {@link #REUSE_CREDIT_STALL_TICKS} tick 既没有在制件（{@code inFlight == 0}）、订单剩余量
+     * 也没有变小（没有交付进展）⇒ 认定那批件推不动，<b>撤销抵扣</b>并静音
+     * {@link #REUSE_CREDIT_MUTE_TICKS} tick，先让起步原料开一件把订单推起来。告警用
+     * {@code LOGGER.warn}（<b>不受 devLogs 开关影响</b>，下次现场必留证据）。</p>
+     *
+     * <p>只读：不搬运 / 不销毁任何资源；每 tick 每配方最多真算一次（调用点已被
+     * {@link #startCapacityProbeCache} 缓存，见 {@link #startCapacityForRecipe}）。</p>
+     */
+    private long reuseCreditFor(final String recipeId, final long remaining, final long inFlight) {
+        if (recipeId == null || recipeId.isEmpty() || remaining <= 0L) {
+            clearReuseCreditState(recipeId);
+            return 0L;
+        }
+        final Level level = getLevel();
+        if (level == null || level.isClientSide()) {
+            return 0L;
+        }
+        // <b>第 144 轮 E 项：抵扣恒开（默认档同样生效）。</b>
+        // 旧实现第一条业务判据是 {@code RsccIntermediateReusePolicy.reuseIntermediates(level)}
+        // 为假 ⇒ return 0 —— 但「网络里遗留的过渡件会被拉来继续加工」这件事与复用开关无关
+        // （中间产物类别在有活跃订单时本来就会参与备料，见 fillInternalForBus 的 categoryOwned 判据）。
+        // 默认档下这些件被拉走时同样占在制件数，而名额闸门在它们被拉走前的几个节拍已经放行了
+        // 新的起步原料 ⇒ 多开约 ceil(R/2) 件（与第 143 轮同一机制的另一半）。
+        // 现在把「可推进的网络过渡件」无条件计入在制；开关只保留「无订单时是否允许把遗留中间产物
+        // 拉进产线」这一条真实语义（fillInternalForBus 的 reuseIntermediate 判据），不再改变名额账本。
+        // 卡死阀见下：那批件若推不动，连续无进展会自动撤销抵扣，绝不让它把订单卡死。
+        final long now = level.getGameTime();
+        final Long muteUntil = reuseCreditMuteUntilTick.get(recipeId);
+        if (muteUntil != null) {
+            if (now < muteUntil) {
+                return 0L; // 静音期：先让起步原料开路
+            }
+            reuseCreditMuteUntilTick.remove(recipeId);
+        }
+        final long stock = reusableNetworkTransitionalUnits(level, recipeId);
+        long credit = Math.min(stock, remaining);
+        // ---- 粘性下限：件离开网络（被拉去加工）不应让名额重新变大 ----
+        // 例：R=20、网络里遗留 5 件 ⇒ 首 tick 抵扣 5、起步原料只开 15 件；下一 tick 那 5 件被拉进本仓，
+        // 网络存量变 0 —— 若抵扣跟着变 0，名额又回到 20 ⇒ 再开 5 件 ⇒ 总产量 25（本 bug 的变体）。
+        // 因此在「R 还没变小（还没有交付进展）」期间，抵扣至少保持首次观察到的深度；R 一变就重置。
+        final Long floorRemaining = reuseCreditFloorRemaining.get(recipeId);
+        if (floorRemaining != null && floorRemaining == remaining) {
+            final long floor = Math.min(reuseCreditFloor.getOrDefault(recipeId, 0L), remaining);
+            if (credit < floor) {
+                credit = floor;
+            } else {
+                reuseCreditFloor.put(recipeId, credit);
+            }
+        } else {
+            reuseCreditFloorRemaining.put(recipeId, remaining);
+            reuseCreditFloor.put(recipeId, credit);
+        }
+        if (credit <= 0L) {
+            reuseCreditStallSinceTick.remove(recipeId);
+            reuseCreditStallRemaining.remove(recipeId);
+            return 0L;
+        }
+        // ---- 卡死阀：有在制件 / 有交付进展 ⇒ 正常抵扣并刷新观察起点 ----
+        final Long remainingAtStart = reuseCreditStallRemaining.get(recipeId);
+        if (inFlight > 0L || remainingAtStart == null || remaining < remainingAtStart) {
+            reuseCreditStallSinceTick.put(recipeId, now);
+            reuseCreditStallRemaining.put(recipeId, remaining);
+            return credit;
+        }
+        final Long since = reuseCreditStallSinceTick.get(recipeId);
+        if (since == null) {
+            reuseCreditStallSinceTick.put(recipeId, now);
+            reuseCreditStallRemaining.put(recipeId, remaining);
+            return credit;
+        }
+        if (now - since < REUSE_CREDIT_STALL_TICKS) {
+            return credit;
+        }
+        // 连续无进展 ⇒ 撤销抵扣 + 静音 + 常开告警（不受 devLogs 控制）
+        reuseCreditMuteUntilTick.put(recipeId, now + REUSE_CREDIT_MUTE_TICKS);
+        clearReuseCreditState(recipeId);
+        LOGGER.warn("[rscc-reuse] chamber {} recipe={} 优先复用抵扣连续 {} tick 无任何交付进展 / 在制件"
+                + "（网络里那 {} 件过渡件可能推不动：机器被拆、步骤不归任何在线执行舱、或件本身坏掉）；"
+                + "已暂停抵扣 {} tick，先从起步原料开一件以打破僵局。"
+                + "若反复出现请检查这些过渡件的下一步机器与总线配置",
+            worldPosition, recipeId, REUSE_CREDIT_STALL_TICKS, stock, REUSE_CREDIT_MUTE_TICKS);
+        return 0L;
+    }
+
+    /**
+     * 清空一条配方的「复用抵扣」全部易失状态（卡死阀观察窗口 + 粘性下限）。
+     * <p>调用点：订单剩余量归零 / 开关关闭 / 卡死阀触发。**不清静音截止 tick**
+     * （那是卡死阀自己的计时器，由 {@link #reuseCreditFor} 到期自行移除）。只改本对象内存状态，
+     * 不碰世界、不碰资源。</p>
+     */
+    private void clearReuseCreditState(final String recipeId) {
+        if (recipeId == null) {
+            return;
+        }
+        reuseCreditStallSinceTick.remove(recipeId);
+        reuseCreditStallRemaining.remove(recipeId);
+        reuseCreditFloor.remove(recipeId);
+        reuseCreditFloorRemaining.remove(recipeId);
+    }
+
+    /**
+     * <b>只读</b>：网络里此刻有多少件「这条配方的过渡件」<b>真的能被继续推进</b>
+     * —— 即「优先使用中间产物」可以拿来抵扣名额的那一批。
+     *
+     * <p><b>三道判据，缺一不可</b>（与 {@link #pooledTransitionalUnits} 的归属口径完全同源，
+     * 只是把数据源从「共享缓存池」换成「网络存储」）：</p>
+     * <ol>
+     *     <li>物品 == Create 配方自己的 {@link SequencedAssemblyRecipe#getTransitionalItem()}
+     *     （绝不按物品名猜：共享过渡件的两条配方只能靠件自己的进度组件区分）；</li>
+     *     <li>件自己的 {@code create:sequenced_assembly} 进度组件里配方 id == 本配方
+     *     （<b>裸过渡件不计</b>：没有配方 id 就判不出归属，宁可少算 —— 少算只会「慢一点」，
+     *     不会多开一件，也不会卡死，见 {@link #pooledTransitionalUnits} 的同一段说明）；</li>
+     *     <li>它的「下一步」（{@code step % 序列长度}）归<b>某台在线执行舱</b>（{@link #ownedStepAnyChamber}）
+     *     —— 推不动的陈旧件不占名额，避免抵扣把订单卡死。</li>
+     * </ol>
+     * <p>扣掉共享缓存池里已经由在制件口径 ③ 数过的那些（{@link #pooledTransitionalUnits} 的
+     * {@code [0]}），避免同一件被抵扣两次（保守方向，宁可少抵扣）。只读。</p>
+     */
+    private long reusableNetworkTransitionalUnits(final Level level, final String recipeId) {
+        final Network network = getNode().getNetworkOrNull();
+        if (network == null) {
+            return 0L;
+        }
+        final SequencedAssemblyRecipe recipe = assemblyById(level, recipeId);
+        if (recipe == null) {
+            return 0L;
+        }
+        final ItemStack transitionalStack = recipe.getTransitionalItem();
+        final int size = recipe.getSequence().size();
+        if (transitionalStack.isEmpty() || size <= 0) {
+            return 0L;
+        }
+        final StorageNetworkComponent storage = currentStorage();
+        if (storage == null) {
+            return 0L;
+        }
+        final Item transitional = transitionalStack.getItem();
+        long total = 0L;
+        for (final TrackedResourceAmount tracked : storage.getResources(PlayerActor.class)) {
+            final long amount = tracked.resourceAmount().amount();
+            if (amount <= 0L
+                || !(tracked.resourceAmount().resource() instanceof final ItemResource resource)
+                || resource.item() != transitional) {
+                continue;
+            }
+            final SequencedAssembly assembly = resource.toItemStack(1).get(AllDataComponents.SEQUENCED_ASSEMBLY);
+            if (assembly == null || !recipeId.equals(assembly.id().toString())) {
+                continue; // 裸件 / 别的配方共用的过渡件：归属判不出来 ⇒ 不计
+            }
+            final int nextStep = Math.floorMod(assembly.step(), size);
+            if (!ownedStepAnyChamber(level, recipeId, nextStep)) {
+                continue; // 推不动的件不占名额（否则会卡死）
+            }
+            total += amount;
+        }
+        // 扣掉在制件口径 ③ 已经数过的共享缓存池部分（池子通常也是网络存储的一部分）
+        final long pooled = pooledTransitionalUnits(level, recipeId)[0];
+        return Math.max(0L, total - pooled);
+    }
+
+    /**
+     * <b>常开诊断</b>（{@code LOGGER.warn}，<b>不受 devLogs 开关影响</b>）：网络里同时存在
+     * <b>多条「目标资源 + 数量」完全相同的自动合成任务</b>时告警一次。
+     *
+     * <h2>为什么要它（用户实测「到目标数量了还不停」的最直接解释）</h2>
+     * <p>玩家在缓慢的服务器上点一次「合成」没看到反应、又点一次，会在 RS 里留下<b>两条一模一样的任务</b>
+     * （实测：2026-12-05 23:35:58.595 与 .780，两条 {@code 5x create:precision_mechanism}，间隔 185 ms）。
+     * 本仓的口径是「每一条活跃任务都算一笔订单」，因此第一条交付满 5 件后，<b>第二条仍会让产线继续跑</b>
+     * —— 玩家看到的就是「目标数量已经到了，机器还在一直发产物」。这条告警把「任务重复」这件事
+     * 直接写进日志，避免下次又被当成产线 bug 排查。</p>
+     *
+     * <p>只读；同一签名（资源 + 数量）每次会话只告警一次（{@link #duplicateOrderWarned}）。
+     * 每 10 tick 的闸门复查时调用一次，不额外增加扫描（复用同一份 {@code getStatuses()} 数据形态）。</p>
+     */
+    private void warnDuplicateOrderTasks() {
+        final Level level = getLevel();
+        if (level == null || level.isClientSide()) {
+            return;
+        }
+        final Network network = getNode().getNetworkOrNull();
+        if (network == null) {
+            return;
+        }
+        final AutocraftingNetworkComponent autocrafting =
+            network.getComponent(AutocraftingNetworkComponent.class);
+        if (autocrafting == null) {
+            return;
+        }
+        final Map<String, Integer> seen = new HashMap<>();
+        for (final TaskStatus status : autocrafting.getStatuses()) {
+            final String signature = status.info().resource() + "|" + status.info().amount();
+            seen.merge(signature, 1, Integer::sum);
+        }
+        for (final Map.Entry<String, Integer> entry : seen.entrySet()) {
+            if (entry.getValue() == null || entry.getValue() < 2) {
+                continue;
+            }
+            if (!duplicateOrderWarned.add(entry.getKey())) {
+                continue; // 同一签名本次会话已经说过
+            }
+            LOGGER.warn("[rscc-order] chamber {} 网络里有 {} 条「目标 + 数量」完全相同的自动合成任务（{}）："
+                    + "本仓按每一笔订单都算需求 ⇒ 交付满第一笔后仍会继续生产第二笔。"
+                    + "若并非刻意下两次单，请检查是否重复点击了合成按钮（慢服上第一次点击可能延迟反馈）",
+                worldPosition, entry.getValue(), entry.getKey());
+        }
     }
 
     /**
@@ -9136,10 +9581,24 @@ public class SequenceExecutionChamberBlockEntity
         if (targets.isEmpty()) {
             return -1L; // 配方都解析不出来：判不出来（调用方退保守分支）
         }
+        // 第 144 轮 A 项：本配方对应的外部样板对象集合（样板库登记），用于读样板级进度。
+        final Set<UUID> patternIds = AssemblyPatternIndex.patternIdsOf(recipeId);
         long best = -1L;
         for (final TaskStatus status : statuses) {
+            if (!isLiveTask(status)) {
+                continue; // 已收尾 / 已取消：它不是一笔「还差几件」的订单（第 144 轮：取消当刻停）
+            }
             if (AssemblyWatchdog.isSuspended(status.info().id().id())) {
                 continue; // 挂起 ≠ 在做（与 hasGoalTask / orderedRecipes 同一口径）
+            }
+            // <b>第 144 轮 A 项：样板级进度优先</b>。父订单把本模组样板当子样板时，任务根产物不是
+            // 本产线产物（下面的 taskTouches 永远不命中），但「计划 − 已收」正是还要交付的件数；
+            // root 样板时该读数与旧口径等价（planned = 订单量）。没有样板数据时返回 -1，退回旧口径。
+            final long childRemaining = patternIds.isEmpty() ? -1L
+                : AssemblyWatchdog.patternRemaining(status.info().id().id(), patternIds);
+            if (childRemaining >= 0L) {
+                best = Math.max(best, childRemaining);
+                continue;
             }
             if (!taskTouches(status, targets)) {
                 continue;
@@ -9205,10 +9664,24 @@ public class SequenceExecutionChamberBlockEntity
         if (targets.isEmpty()) {
             return 0L;
         }
+        // 第 144 轮 A 项：子样板订单的已交付量只能从样板级镜像读（任务根产物不是本产线产物）。
+        final Set<UUID> patternIds = AssemblyPatternIndex.patternIdsOf(recipeId);
         long best = 0L;
         for (final TaskStatus status : autocrafting.getStatuses()) {
-            if (AssemblyWatchdog.isSuspended(status.info().id().id()) || !taskTouches(status, targets)) {
+            if (!isLiveTask(status)) {
+                continue; // 已收尾 / 已取消：诊断读数也不该再报（与订单口径同一份过滤）
+            }
+            if (AssemblyWatchdog.isSuspended(status.info().id().id())) {
                 continue; // 挂起 ≠ 在做（与 remainingOrderUnitsFor 同一口径）
+            }
+            final long childReceived = patternIds.isEmpty() ? -1L
+                : AssemblyWatchdog.patternReceived(status.info().id().id(), patternIds);
+            if (childReceived >= 0L) {
+                best = Math.max(best, childReceived);
+                continue;
+            }
+            if (!taskTouches(status, targets)) {
+                continue; // 与 remainingOrderUnitsFor 同一口径
             }
             best = Math.max(best, AssemblyWatchdog.deliveredAmount(status));
         }
@@ -10379,6 +10852,9 @@ public class SequenceExecutionChamberBlockEntity
         final Set<Item> related = pipelineItemsCache;
         final Set<Fluid> relatedFluids = inputCategoryFluids();
         for (final TaskStatus status : autocrafting.getStatuses()) {
+            if (!isLiveTask(status)) {
+                continue; // 已收尾 / 已取消：不制造「还差 / 缺料」噪音（取消窗口内也一样）
+            }
             if (related != null && !isRelatedResource(status.info().resource(), related, relatedFluids)) {
                 continue; // 与本仓产线无关的任务（别的机器在跑）：不影响本仓是否该报缺
             }
@@ -12219,6 +12695,11 @@ public class SequenceExecutionChamberBlockEntity
             // 整仓闸门（上面那个 goal）只说明「有人为本仓的某条配方下单」，不说明是哪一条。
             // 这里再算一次「哪几条配方真的有活跃订单」，供开件 / 继续 / 补料逐配方判定。
             orderedRecipesCache = gate && goal ? orderedRecipes() : Set.of();
+            // 第 143 轮：常开诊断 —— 网络里「目标 + 数量」完全相同的重复任务会让本仓在交付满第一笔后
+            // 继续生产第二笔（用户实测「到目标数量了还不停」的最直接解释），每次会话同一签名只告警一次。
+            if (gate && relevant && goal) {
+                warnDuplicateOrderTasks();
+            }
             // <b>用户第 5 条：逐步骤校验「总线有没有为该步配好输入 / 输出」</b>。
             // 不齐 ⇒ {@link #busConfigGate} 为假 ⇒ 本仓<b>不取料 / 不投料</b>（见 isAutoCraftingEnabled /
             // fillInternalForBus）⇒ 不会「配置没配好却一直抽原料、白烧黑曜石粉与岩浆」；
@@ -12268,23 +12749,35 @@ public class SequenceExecutionChamberBlockEntity
             // 抖动最多让备料停 1.5 秒、<b>不再误触发回流</b>，而真正的取消 / 完成也只晚 1.5 秒收尾。
             // <b>冻结（挂起）不算空闲</b>：挂起是「玩家让它先停」，不是「任务结束」—— 一旦算作空闲，
             // 连续 3 次后就会触发「残留回流 + 收尾」，把该冻结的东西搬回网络（用户要求「含搬运也要停」）。
-            final boolean idleNow = (!gate || !relevant) && !frozen;
+            // <b>第 144 轮 B 项：结束边沿改看「本产线订单」（goal），不再看相关任务（relevant）。</b>
+            // 旧判据 {@code idleNow = (!gate || !relevant)} 会被「相关但不是本产线订单」的任务挡住：
+            // 本产线订单已结束、但网络里还有一条为<b>原料</b>（如金板）供料 / 维持库存的任务时
+            // （gate=true、relevant=true）⇒ 永不触发结束边沿 ⇒ 残留不回流、死件不清。
+            // 现在只有「没有任何以本产线产物 / 在制件为目标的活跃任务」才算空闲。
+            //
+            // <b>读不到任务表时一律不算空闲</b>（网络图重建 / 组件短暂为空的瞬态）：
+            // 保持上一轮门控，不做任何「开始 / 结束」边沿判定 —— 这正是 144-F「单次闪烁误触发回流」
+            // 的根治；真实的取消 / 完成在任务表读得到之后 1~3 次复查（≤1.5 秒）内一定被确认。
+            final boolean taskTableReadable = isTaskTableReadable();
+            final boolean idleNow = taskTableReadable && (!gate || !goal) && !frozen;
             gateIdleStreak = idleNow ? gateIdleStreak + 1 : 0;
-            if (gate != busAutoCraftGate || relevant != busRelevantTaskGate || frozen != busFrozenGate) {
+            if (taskTableReadable
+                && (gate != busAutoCraftGate || relevant != busRelevantTaskGate
+                    || goal != busGoalTaskGate || frozen != busFrozenGate)) {
                 // 「本条序列装配任务结束（完成 / 取消 / 停止）」的两个边沿，两者都要回流本仓残留的输入原料：
-                //   ① 网络整体空闲（gate true→false）—— 既有语义，保留；
-                //   ② 本仓相关任务从「在跑」翻转为「不在跑」—— 用户实测断点：取消了本条任务，
-                //      但网络里还有别的任务在跑，上面的边沿永远等不到，残留原料就永远堵在仓里。
+                //   ① 本产线订单从「有」翻转为「没有」，且任务表里还有别的任务在跑（gate=true）
+                //      —— 这是最典型、也最可信的「取消了本条任务」边沿（用户实测断点），立刻回流；
+                //   ② 网络整体空闲（gate=true→false）—— 交给下面的「连续确认」分支收尾（防瞬态闪烁）。
                 // <b>冻结（全被挂起）时两个边沿都不算结束</b>：挂起只是暂停，绝不能在那一刻把东西搬走。
-                final boolean taskEnded = !frozen && ((busAutoCraftGate && !gate)
-                    || (busRelevantTaskGate && !relevant));
-                // <b>「新订单开始」边沿（2026-10-05 修复）</b>：本仓从「没有相关任务」翻到「有相关任务」
-                // 的这一刻，上一条空闲期留下的「推不动」证据必须作废 —— 否则它会立刻把新下单的任务
-                // 判成 EXECUTOR_OFFLINE 并挂起（实测 stall=41 tick，而机器一台没掉、料一份不缺）。
+                final boolean taskEnded = !frozen && gate && busGoalTaskGate && !goal;
+                // <b>「新订单开始」边沿（2026-10-05 修复 / 第 144 轮改用 goal）</b>：本仓从「没有本产线订单」
+                // 翻到「有本产线订单」的这一刻，上一条空闲期留下的「推不动」证据必须作废 —— 否则它会立刻
+                // 把新下单的任务判成 EXECUTOR_OFFLINE 并挂起（实测 stall=41 tick，而机器一台没掉、料一份不缺）。
                 // 见 clearPushStallEvidence() 里的完整复现链。
-                final boolean taskStarted = relevant && !busRelevantTaskGate && !frozen;
+                final boolean taskStarted = !frozen && goal && !busGoalTaskGate;
                 busAutoCraftGate = gate;
                 busRelevantTaskGate = relevant;
+                busGoalTaskGate = goal;
                 busFrozenGate = frozen;
                 if (taskStarted) {
                     clearPushStallEvidence();

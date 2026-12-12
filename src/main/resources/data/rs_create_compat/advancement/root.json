@@ -8,6 +8,7 @@
               "rs_create_compat:range_charger",
               "rs_create_compat:fe_energy_cube",
               "rs_create_compat:decomposition_generator",
+              "rs_create_compat:combustion_generator",
               "rs_create_compat:quantity_keeper",
               "rs_create_compat:advanced_quantity_keeper",
               "rs_create_compat:schematic_loader",

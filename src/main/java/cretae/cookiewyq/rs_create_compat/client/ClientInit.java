@@ -162,6 +162,9 @@ public class ClientInit {
         // 降解室发电机（第 101 轮）：16×16 物品槽分页 + 进度条 + 电量条
         event.register(RS_Create_Compat.DECOMPOSITION_GENERATOR_MENU.get(),
             cretae.cookiewyq.rs_create_compat.client.screen.DecompositionGeneratorScreen::new);
+        // 燃烧发电机（第 145 轮；第 146 轮扩成 16 格固体燃料 + 100 桶罐 + 能量条）
+        event.register(RS_Create_Compat.COMBUSTION_GENERATOR_MENU.get(),
+            cretae.cookiewyq.rs_create_compat.client.screen.CombustionGeneratorScreen::new);
         event.register(RS_Create_Compat.QUANTITY_KEEPER_MENU.get(), QuantityKeeperScreen::new);
         event.register(RS_Create_Compat.ADVANCED_QUANTITY_KEEPER_MENU.get(),
             cretae.cookiewyq.rs_create_compat.client.screen.AdvancedQuantityKeeperScreen::new);

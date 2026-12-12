@@ -77,6 +77,7 @@ MACHINES = [
     "range_charger",
     "fe_energy_cube",
     "decomposition_generator",
+    "combustion_generator",
     "quantity_keeper",
     "advanced_quantity_keeper",
     "schematic_loader",
@@ -188,6 +189,12 @@ ADVANCEMENTS = [
         "decomposition_generator", "task", "腐草为萤", "造出降解室发电机",
         "Rot Into Watts", "Craft a Decomposition Generator",
         items=["decomposition_generator"], theme="能量与定量"),
+    # 燃烧发电机（第 145 轮）：固体 / 流体燃料立刻发电；配方只有 RS / 原版材料 ⇒ 入口并列
+    adv("combustion_generator", "root", ENTRY,
+        "配方只有 RS 石英铁 / 机器外壳 / 铜块 / 漏斗 / 高炉，本模组里没有它的前置",
+        "combustion_generator", "task", "烧成瓦特", "造出燃烧发电机",
+        "Burn It Into Watts", "Craft a Combustion Generator",
+        items=["combustion_generator"], theme="能量与定量"),
 
     # ---------------- 归流与缓存 ----------------
     adv("collection_cache", "root", ENTRY, "配方只有 RS/Create/原版材料，本模组里没有它的前置",
@@ -298,6 +305,11 @@ ADVANCEMENTS = [
         "camouflage_frame", "goal", "以假乱真", "造出伪装框架",
         "Perfect Disguise", "Craft a Camouflage Frame",
         items=["camouflage_frame"], theme="线缆与框架"),
+    adv("lightweight_composite_armor", "root", ENTRY,
+        "配方只有 Create 铁板与蜜脾，本模组里没有它的前置",
+        "lightweight_composite_armor", "task", "轻装上阵", "造出轻质复合装甲块",
+        "Light as a Feather", "Craft Lightweight Composite Armor",
+        items=["lightweight_composite_armor"], theme="航空建材"),
 
     # ---------------- 蓝图与自动打印 ----------------
     adv("schematic_loader", "root", ENTRY, "配方只有 RS/Create/原版材料，本模组里没有它的前置",

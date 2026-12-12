@@ -6,6 +6,7 @@ import com.refinedmods.refinedstorage.api.autocrafting.task.TaskImpl;
 import com.refinedmods.refinedstorage.api.resource.ResourceAmount;
 import cretae.cookiewyq.rs_create_compat.mixin.accessor.RsccExternalTaskPatternAccessor;
 import cretae.cookiewyq.rs_create_compat.mixin.accessor.RsccTaskPatternAccessor;
+import cretae.cookiewyq.rs_create_compat.support.AssemblyPatternIndex;
 import cretae.cookiewyq.rs_create_compat.support.AssemblyWatchdog;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -57,10 +58,11 @@ import java.util.Map;
  *
  * <h2>边界（写清楚，不假装它更聪明）</h2>
  * <ul>
- *     <li>只镜像 <b>root</b> 样板（{@code plan.root()}）的读数：订单的直接产出才是「订单剩余量」
- *     要减掉的那一份。本模组的样板正常情况下就是 root 样板（用户点的是它自己的产物）；
+ *     <li>「已交付量」镜像（{@link AssemblyWatchdog#publishTaskDelivered}）只发布 <b>root</b> 样板
+ *     （{@code plan.root()}）的读数：订单的直接产出才是「订单剩余量」要减掉的那一份。
  *     若某条订单把本模组的样板当<b>子</b>样板用（例如更大的配方把序列装配件当原料），
- *     这里不发布，调用方退回 RS 既有读数（与修复前逐字一致，绝不因此变差）。</li>
+ *     另行发布样板级进度（{@link AssemblyWatchdog#publishPatternProgress}，第 144 轮 A 项），
+ *     由执行仓按「计划 − 已收」得到子样板还要交付的件数；两条通道互不覆盖。</li>
  *     <li>镜像按 (任务 uuid, 产出资源) 取 <b>max</b>：交付量物理上单调，读到的先后不影响结论。</li>
  * </ul>
  */
@@ -90,15 +92,29 @@ public abstract class RsccTaskDeliveredMixin {
                 || !(candidate instanceof RsccTaskPatternAccessor meta)) {
                 continue; // INTERNAL 样板没有 iterationsReceived（RS 源码：只声明在 ExternalTaskPattern 上）
             }
+            final Pattern pattern = meta.rscc$pattern();
+            if (pattern == null || pattern.id() == null) {
+                continue;
+            }
+            // <b>第 144 轮 A 项：所有「已登记为本模组装配样板」的外部样板都镜像样板级进度</b>
+            // （不限于 root）—— 父订单把本模组样板当子样板时，任务根产物是上层物品，
+            // 只有子样板自己的 planned − received 才能告诉执行仓「还要交付几件」。
+            // 未登记的样板（RS 原生自动合成器的外部样板）不写，避免污染镜像。
+            if (AssemblyPatternIndex.isRegistered(pattern.id())) {
+                final long planned = external.rscc$plannedIterations();
+                if (planned > 0L) {
+                    AssemblyWatchdog.publishPatternProgress(status.info().id().id(), pattern.id(),
+                        planned, external.rscc$receivedIterations());
+                }
+            }
             if (!meta.rscc$isRootPattern()) {
-                continue; // 只认「订单的直接产出样板」，见类注释的边界说明
+                continue; // 后面的「已交付量」镜像只认订单的直接产出样板（见类注释的边界说明）
             }
             final long received = external.rscc$receivedIterations();
             if (received <= 0L) {
                 continue; // 还没交付过：不发布（镜像里没有记录 == 0，与"发了 0"等价）
             }
-            final Pattern pattern = meta.rscc$pattern();
-            if (pattern == null || pattern.layout() == null) {
+            if (pattern.layout() == null) {
                 continue;
             }
             for (final ResourceAmount output : pattern.layout().outputs()) {

@@ -262,9 +262,10 @@ for base, _dirs, files in os.walk(SRC):
                 continue
             if POLICY_READ.search(line):
                 hits.append("%s:%d" % (name, lineno))
-check("1f2 策略开关的代码读取点全工程 ≤8 处"
-      "（界面附加标注 1 + 执行仓备料闸门 1 + 策略本体 1 + 命令 2 + 同步 2 + RS 预览 1）",
-      len(hits) <= 8, "hits=%s" % hits)
+check("1f2 策略开关的代码读取点全工程 ≤9 处"
+      "（界面附加标注 1 + 执行仓备料闸门 1 + 执行仓名额抵扣 1（第 143 轮）"
+      " + 策略本体 1 + 命令 2 + 同步 2 + RS 预览 1）",
+      len(hits) <= 9, "hits=%s" % hits)
 
 # ======================================================================
 # 2) 标注以独立文本存在

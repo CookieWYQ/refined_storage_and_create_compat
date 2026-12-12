@@ -139,6 +139,16 @@ public final class ClientPayloadHooks {
          */
         default void syncDecompositionDisplay(final SyncDecompositionDisplayPacket packet) {
         }
+
+        /**
+         * 燃烧发电机（第 145 轮）：JEI 展示用的「燃料条目」整表快照。
+         *
+         * <p>客户端只做一件事：写进只读镜像 {@code support/CombustionDisplayCache}
+         * （JEI 的「燃烧发电」分类页读它）。条目已经由服务端展开成「注册 id + 数值」的形状，
+         * 客户端<b>不</b>重新解析数据包、也不重新推导数值。</p>
+         */
+        default void syncCombustionDisplay(final SyncCombustionDisplayPacket packet) {
+        }
     }
 
     /** 专用服务端上的空实现（也用于客户端挂载之前的兜底）。 */

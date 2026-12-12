@@ -420,6 +420,23 @@ public class Config {
             "这是「贴着控制器也能给它充电」这条路径的限速；RS 网络自身取电走网络能量池，不受本项限制。")
         .defineInRange("decompositionGeneratorPushPerTick", 1000, 1, Integer.MAX_VALUE);
 
+    // ========== 燃烧发电机（第 145 轮新增） ==========
+    private static final ModConfigSpec.IntValue COMBUSTION_GENERATOR_CAPACITY = BUILDER
+        .comment("「燃烧发电机」的内部能量缓存上限（FE，默认 5000 万 = 50 MFE）。",
+            "与降解室发电机同口径：缓存只由燃料产生、只输出；燃料数值本身在数据包",
+            "data/<namespace>/combustion_fuel/*.json 里，不在本配置里写死。")
+        .defineInRange("combustionGeneratorCapacity", 50000000, 1000, Integer.MAX_VALUE);
+
+    private static final ModConfigSpec.IntValue COMBUSTION_GENERATOR_PUSH = BUILDER
+        .comment("燃烧发电机每 tick 向相邻方块推送的最大能量（FE/t，默认 10000）。",
+            "RS 网络自身取电走网络能量池，不受本项限制。")
+        .defineInRange("combustionGeneratorPushPerTick", 10000, 1, Integer.MAX_VALUE);
+
+    private static final ModConfigSpec.IntValue COMBUSTION_GENERATOR_TANK = BUILDER
+        .comment("燃烧发电机的流体燃料罐容量（mB，默认 100000 = 100 桶；第 146 轮从 16 桶提高到 100 桶）。",
+            "只影响「能存多少流体燃料」，不改变任何燃料的发电量（数值在数据包里）。")
+        .defineInRange("combustionGeneratorTankCapacity", 100000, 1000, Integer.MAX_VALUE);
+
     static final ModConfigSpec SPEC = BUILDER.build();
 
     public static boolean logDirtBlock;
@@ -483,6 +500,12 @@ public class Config {
     public static int decompositionGeneratorCapacity;
     /** 降解室发电机每 tick 向相邻方块推送的上限（FE/t）。 */
     public static int decompositionGeneratorPushPerTick;
+    /** 燃烧发电机内部能量缓存上限（FE，默认 50,000,000 = 50 MFE）。 */
+    public static int combustionGeneratorCapacity;
+    /** 燃烧发电机每 tick 向相邻方块推送的上限（FE/t）。 */
+    public static int combustionGeneratorPushPerTick;
+    /** 燃烧发电机流体燃料罐容量（mB）。 */
+    public static int combustionGeneratorTankCapacity;
     public static int quantityKeeperEnergyUsage;
     public static int quantityKeeperDefaultTarget;
     public static int quantityKeeperDestroyRate;
@@ -600,6 +623,47 @@ public class Config {
         }
     }
 
+    /** 新默认罐容量（100 桶 = 100,000 mB）。 */
+    public static final int COMBUSTION_TANK_CAPACITY_DEFAULT = 100000;
+    /**
+     * 历史默认值（第 145 / 1.2.2 = 16,000 mB = 16 桶）。
+     * <p>只有「恰好等于历史默认值」的实例才迁移：这是「玩家从没改过」的可判定证据；
+     * 玩家自己调过的任何其它数值一律保留（与范围充电器缓存的迁移口径逐字一致）。</p>
+     */
+    private static final int COMBUSTION_TANK_LEGACY_DEFAULT = 16000;
+
+    /**
+     * 燃烧发电机流体罐：老配置文件（值恰好是 16 桶）一次性迁移到 100 桶。
+     *
+     * <p><b>为什么必须做</b>：NeoForge 的 {@code ModConfigSpec} 只在键缺失时写默认值。
+     * 只要玩家在 1.2.2 里启动过，<code>combustionGeneratorTankCapacity = 16000</code> 就已经落盘；
+     * 只把 {@code .defineInRange(..., 100000, ...)} 改掉，对这批实例<b>完全无效</b>。
+     * 用户第 146 轮明确要 100 桶，所以这里做一次性迁移；没改过的实例写回 100000，
+     * 改过的实例（例如 32000 / 64000）原样保留。</p>
+     *
+     * <p>调用点在 commonSetup（配置已加载、世界未加载）；异常一律吞掉只打日志，
+     * 迁移失败最多是「还是老值」，绝不让游戏起不来（沿用范围充电器迁移的既有做法）。</p>
+     */
+    public static void migrateLegacyCombustionTankCapacity() {
+        try {
+            final int current = COMBUSTION_GENERATOR_TANK.get();
+            if (current != COMBUSTION_TANK_LEGACY_DEFAULT) {
+                return; // 已是新默认值 / 玩家自己调过：不覆盖
+            }
+            COMBUSTION_GENERATOR_TANK.set(COMBUSTION_TANK_CAPACITY_DEFAULT);
+            // 只 set 不 save 只改内存（NeoForge 文档：set 不写盘）—— 必须落盘，否则每次启动都会重复迁移
+            COMBUSTION_GENERATOR_TANK.save();
+            combustionGeneratorTankCapacity = COMBUSTION_TANK_CAPACITY_DEFAULT;
+            org.slf4j.LoggerFactory.getLogger("rs_create_compat").info(
+                "[rscc-config] 燃烧发电机流体罐从历史默认值 {} mB（16 桶）迁移到 {} mB（100 桶）。"
+                    + "如需自定义，请直接改 combustionGeneratorTankCapacity。",
+                current, COMBUSTION_TANK_CAPACITY_DEFAULT);
+        } catch (final RuntimeException e) {
+            org.slf4j.LoggerFactory.getLogger("rs_create_compat").warn(
+                "[rscc-config] 燃烧发电机流体罐容量迁移失败（保持原值）：{}", e.toString());
+        }
+    }
+
     public static void onLoad(final ModConfigEvent event) {
         logDirtBlock = LOG_DIRT_BLOCK.get();
         magicNumber = MAGIC_NUMBER.get();
@@ -642,6 +706,9 @@ public class Config {
         energyAuditHighlightLingerTicks = ENERGY_AUDIT_HIGHLIGHT_LINGER.get();
         decompositionGeneratorCapacity = DECOMPOSITION_GENERATOR_CAPACITY.get();
         decompositionGeneratorPushPerTick = DECOMPOSITION_GENERATOR_PUSH.get();
+        combustionGeneratorCapacity = COMBUSTION_GENERATOR_CAPACITY.get();
+        combustionGeneratorPushPerTick = COMBUSTION_GENERATOR_PUSH.get();
+        combustionGeneratorTankCapacity = COMBUSTION_GENERATOR_TANK.get();
 
         quantityKeeperEnergyUsage = QUANTITY_KEEPER_ENERGY_USAGE.get();
         quantityKeeperDefaultTarget = QUANTITY_KEEPER_DEFAULT_TARGET.get();

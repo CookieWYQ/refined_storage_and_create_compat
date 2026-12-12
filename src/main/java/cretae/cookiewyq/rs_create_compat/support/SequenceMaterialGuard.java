@@ -431,6 +431,16 @@ public final class SequenceMaterialGuard {
             if (status == null || !isInFlight(status.state())) {
                 continue;
             }
+            // <b>第 144 轮 S 项：被本模组挂起的任务不算预留。</b>
+            // 挂起 = {@code TaskContainerMixin} 不再 step 这条任务（见那个 mixin 的注释），
+            // 它的 {@code initialRequirements} 永远不再下降；若还把 {@code extracting} 算成
+            // 「别人等着从网络抽取的量」，重复订单的第二单被挂起时会永久占住第一单要用的料，
+            // 第一单也做不完（{@code availableForTake = 存量 − 预留} 长期取不到 → HOLD_INFLIGHT_TASK_NEED）。
+            // 挂起任务不会抽取，恢复后重新排队即可，因此这里当场作废它的预留读数。
+            if (status.info() != null && status.info().id() != null
+                && AssemblyWatchdog.isSuspended(status.info().id().id())) {
+                continue;
+            }
             if (status.info() != null && status.info().id() != null && ownTaskIds != null
                 && ownTaskIds.contains(status.info().id().id().toString())) {
                 continue;

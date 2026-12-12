@@ -254,6 +254,32 @@ PAINTED = [
         ],
     ),
     dict(
+        png="combustion_generator.png",
+        kind="plain",
+        screen="client/screen/CombustionGeneratorScreen.java",
+        menus=["menu/CombustionGeneratorMenu.java"],
+        menu_slots=52,  # = CombustionGeneratorMenu.TOTAL_SLOT_COUNT = 16 + 27 + 9
+        groups=[
+            dict(name="固体燃料 4×4", x=8, y=18, cols=4, rows=4,
+                 src="support/CombustionGeneratorSpec.java:118-120 (INPUT_X/Y)"),
+            dict(name="玩家背包", x=8, y=100, cols=9, rows=3,
+                 src="support/CombustionGeneratorSpec.java:154-156 (PLAYER_INV_X/Y)"),
+            dict(name="快捷栏", x=8, y=158, cols=9, rows=1,
+                 src="support/CombustionGeneratorSpec.java:158 (HOTBAR_Y)"),
+        ],
+        anchors=[
+            ("support/CombustionGeneratorSpec.java", r"INPUT_X = 8"),
+            ("support/CombustionGeneratorSpec.java", r"INPUT_Y = 18"),
+            ("support/CombustionGeneratorSpec.java", r"INPUT_COLS = 4"),
+            ("support/CombustionGeneratorSpec.java", r"INPUT_ROWS = 4"),
+            ("support/CombustionGeneratorSpec.java", r"PLAYER_INV_X = 8"),
+            ("support/CombustionGeneratorSpec.java", r"PLAYER_INV_Y = 100"),
+            ("support/CombustionGeneratorSpec.java", r"HOTBAR_Y = 158"),
+            ("menu/CombustionGeneratorMenu.java", r"slotX\(CombustionGeneratorSpec\.INPUT_X, index, CombustionGeneratorSpec\.INPUT_COLS\)"),
+            ("menu/CombustionGeneratorMenu.java", r"CombustionGeneratorSpec\.PLAYER_INV_Y \+ row \* CombustionGeneratorSpec\.SLOT_PITCH"),
+        ],
+    ),
+    dict(
         # 第 128 轮：原先 renderBg 用 McGui.panel + 逐槽 slotFrame 现画（没有背景贴图），
         # 现在由 tools/gen_round128_gui_bg.py（内部调 make_gui_bg.draw_container）生成。
         png="intermediate_cache.png",
@@ -452,6 +478,9 @@ MENUS = [
     dict(file="menu/DecompositionGeneratorMenu.java",
          screen="client/screen/DecompositionGeneratorScreen.java",
          bg="png", png="decomposition_generator.png", slots=62),
+    dict(file="menu/CombustionGeneratorMenu.java",
+         screen="client/screen/CombustionGeneratorScreen.java",
+         bg="png", png="combustion_generator.png", slots=52),
     dict(file="menu/FEEnergyCubeMenu.java",
          screen="client/screen/FEEnergyCubeScreen.java",
          bg="none", png=None, slots=0,

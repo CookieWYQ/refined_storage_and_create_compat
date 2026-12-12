@@ -2736,9 +2736,19 @@ public final class AssemblyWatchdog {
      * （= 退回既有口径，绝不因为镜像缺失而放宽或收紧额外的量）。</p>
      */
     private static final Map<UUID, Map<com.refinedmods.refinedstorage.api.resource.ResourceKey, Long>>
-        TASK_DELIVERED = new HashMap<>();
+        TASK_DELIVERED = new java.util.LinkedHashMap<>(16, 0.75F, true);
 
-    /** 镜像表的软上限（键 = 任务 uuid；正常远小于它，超限逐个淘汰最老的条目，避免无界增长）。 */
+    /**
+     * 镜像表的软上限（键 = 任务 uuid；正常远小于它，超出后按<b>访问顺序</b>淘汰最久没有被读写的条目，
+     * 避免无界增长）。
+     * <p><b>为什么必须是访问顺序（第 144 轮）</b>：旧实现是普通 {@code HashMap} + 插入顺序淘汰 ——
+     * 活跃任务虽然每 tick 都会被 {@code getStatus} 刷新（= 被读到），淘汰时却仍然按「谁先创建」先删，
+     * 于是长会话里第 513 个任务一出现，<b>最早创建、但仍在跑</b>的大订单的已交付量就被清零
+     * （{@code publishedTaskDelivered} 返回 0）⇒ 执行仓的 remaining 回到整单量 ⇒ 超额生产。
+     * 访问序列表里活跃任务每 tick 被 {@code computeIfAbsent}/{@code merge} 访问，天然被推到队尾，
+     * 被淘汰的只会是已经收尾、再也不会被读的任务。另外任务收尾时
+     * {@link #onTaskTerminated(UUID)} 会显式清键（不依赖淘汰）。</p>
+     */
     private static final int TASK_DELIVERED_LIMIT = 512;
 
     /**
@@ -2810,6 +2820,138 @@ public final class AssemblyWatchdog {
         }
         return Math.max(delivered,
             publishedTaskDelivered(status.info().id().id(), status.info().resource()));
+    }
+
+    // ==================== 2026-12-12（第 144 轮 A 项）：样板级迭代进度镜像 ====================
+
+    /**
+     * <b>任务 uuid + 样板对象 id → [计划迭代数, 已收迭代数]</b>（RS {@code ExternalTaskPattern} 的
+     * {@code originalIterationsToSendToSink / iterationsReceived} 只读镜像）。
+     *
+     * <h2>为什么需要它（父订单 / 子样板的功能缺口）</h2>
+     * <p>{@link #deliveredAmount(TaskStatus)} 只能回答「任务<b>根产物</b>交付了多少」。当本模组的
+     * 序列装配样板被上层配方当作<b>子样板</b>时，根产物是上层物品、根样板是 {@code INTERNAL}，
+     * 本模组样板只是任务里的一个非 root EXTERNAL 子样板；它的 {@code iterationsReceived} 之前
+     * 被 {@code RsccTaskDeliveredMixin} 的 root 过滤丢掉了。于是执行仓既判不出「有人为本产线下单」，
+     * 也读不出「还要交付几件」。</p>
+     *
+     * <p>现在镜像所有<b>已登记为本模组装配样板</b>（{@code AssemblyPatternIndex.isRegistered}）
+     * 的外部样板进度，执行仓用 {@code AssemblyPatternIndex.patternIdsOf(recipeId)} 反查本配方的
+     * 样板集合，再用 {@link #patternRemaining(UUID, java.util.Collection)} 得到「该任务为本配方
+     * 还要交付几件」。对 root 样板同样成立（{@code planned − received} 与旧口径等价），
+     * 因此子样板场景不需要第二条判定路径。</p>
+     *
+     * <h2>淘汰与清理</h2>
+     * <p>外层表与 {@link #TASK_DELIVERED} 同一套口径：访问顺序 + 512 条软上限；任务收尾时
+     * {@link #onTaskTerminated(UUID)} 显式清键。每任务最多记 64 个样板（正常配方个位数）。</p>
+     */
+    private static final Map<UUID, Map<UUID, long[]>> TASK_PATTERN_PROGRESS =
+        new java.util.LinkedHashMap<>(16, 0.75F, true);
+    /** 外层表软上限（键 = 任务 uuid，与 {@link #TASK_DELIVERED_LIMIT} 同量级）。 */
+    private static final int TASK_PATTERN_PROGRESS_LIMIT = 512;
+    /** 单任务最多镜像多少个外部样板（正常一个任务只有一两个 root / 子样板）。 */
+    private static final int TASK_PATTERN_PROGRESS_PER_TASK_LIMIT = 64;
+
+    /**
+     * 登记一次样板级进度（由 {@code RsccTaskDeliveredMixin} 在每次 {@code TaskImpl#getStatus}
+     * 返回时对<b>每个外部样板</b>调用）。<b>单调</b>：计划数取大、已收数取大（且不超过计划数）。
+     */
+    public static void publishPatternProgress(
+        final UUID taskId,
+        final UUID patternId,
+        final long planned,
+        final long received) {
+        if (taskId == null || patternId == null || planned <= 0L) {
+            return;
+        }
+        final long cappedReceived = Math.max(0L, Math.min(received, planned));
+        synchronized (TASK_PATTERN_PROGRESS) {
+            final Map<UUID, long[]> byPattern =
+                TASK_PATTERN_PROGRESS.computeIfAbsent(taskId, key -> new LinkedHashMap<>());
+            final long[] slot = byPattern.get(patternId);
+            if (slot == null) {
+                if (byPattern.size() >= TASK_PATTERN_PROGRESS_PER_TASK_LIMIT) {
+                    return; // 异常配方：只镜像前 64 个样板，绝不让单任务无界增长
+                }
+                byPattern.put(patternId, new long[]{planned, cappedReceived});
+            } else {
+                slot[0] = Math.max(slot[0], planned);
+                slot[1] = Math.max(slot[1], Math.min(cappedReceived, slot[0]));
+            }
+            while (TASK_PATTERN_PROGRESS.size() > TASK_PATTERN_PROGRESS_LIMIT) {
+                final java.util.Iterator<UUID> iterator = TASK_PATTERN_PROGRESS.keySet().iterator();
+                if (!iterator.hasNext()) {
+                    break;
+                }
+                iterator.next();
+                iterator.remove();
+            }
+        }
+    }
+
+    /**
+     * 只读：这条任务为本配方的样板集合<b>还差多少个完整迭代</b>（= 计划 − 已收，逐样板夹 0 后求和）。
+     *
+     * @param patternIds {@code AssemblyPatternIndex.patternIdsOf(recipeId)} 的结果
+     * @return {@code >= 0} = 还差这么多件；<b>{@code -1} = 这条任务没有任何本配方的进度数据</b>
+     *         （旧存档 / 样板库还没登记 / 非外部样板）—— 调用方退回既有口径，绝不把「不知道」当成 0
+     */
+    public static long patternRemaining(final UUID taskId, final java.util.Collection<UUID> patternIds) {
+        if (taskId == null || patternIds == null || patternIds.isEmpty()) {
+            return -1L;
+        }
+        synchronized (TASK_PATTERN_PROGRESS) {
+            final Map<UUID, long[]> byPattern = TASK_PATTERN_PROGRESS.get(taskId);
+            if (byPattern == null || byPattern.isEmpty()) {
+                return -1L;
+            }
+            boolean found = false;
+            long remaining = 0L;
+            for (final UUID patternId : patternIds) {
+                if (patternId == null) {
+                    continue;
+                }
+                final long[] slot = byPattern.get(patternId);
+                if (slot == null) {
+                    continue;
+                }
+                found = true;
+                remaining += Math.max(0L, slot[0] - slot[1]);
+            }
+            return found ? remaining : -1L;
+        }
+    }
+
+    /**
+     * 只读：这条任务为本配方的样板集合<b>已经交付</b>的完整迭代数（仅诊断用：
+     * 让「容量诊断行」的 {@code delivered=} 对子样板订单也能给出真实读数）。
+     *
+     * @return {@code >= 0} = 已交付迭代数；{@code -1} = 没有任何本配方样板进度数据
+     */
+    public static long patternReceived(final UUID taskId, final java.util.Collection<UUID> patternIds) {
+        if (taskId == null || patternIds == null || patternIds.isEmpty()) {
+            return -1L;
+        }
+        synchronized (TASK_PATTERN_PROGRESS) {
+            final Map<UUID, long[]> byPattern = TASK_PATTERN_PROGRESS.get(taskId);
+            if (byPattern == null || byPattern.isEmpty()) {
+                return -1L;
+            }
+            boolean found = false;
+            long received = 0L;
+            for (final UUID patternId : patternIds) {
+                if (patternId == null) {
+                    continue;
+                }
+                final long[] slot = byPattern.get(patternId);
+                if (slot == null) {
+                    continue;
+                }
+                found = true;
+                received += slot[1];
+            }
+            return found ? received : -1L;
+        }
     }
 
     // ==================== 横幅（复用既有「完成横幅」实现，纯展示） ====================
@@ -3392,7 +3534,22 @@ public final class AssemblyWatchdog {
      * 直接返回。</p>
      */
     public static void onTaskTerminated(final UUID taskId) {
-        if (taskId == null || RECORDS.isEmpty()) {
+        if (taskId == null) {
+            return;
+        }
+        // <b>第 144 轮：交付镜像同步清键。</b>任务进入「收尾 / 结束态」后不会再被当作订单
+        // （执行舱的 isLiveTask 已把 RETURNING / COMPLETED 排除），镜像留着只会占软上限、
+        // 甚至在长会话里把「仍在跑的老任务」挤出去（读到的已交付量掉回 0 ⇒ 名额重新放开 ⇒ 超额生产）。
+        // 先清镜像再走挂起记录的清理：两者互不依赖，且本方法在收尾态每个 work tick 都会被调用，天然幂等。
+        synchronized (TASK_DELIVERED) {
+            TASK_DELIVERED.remove(taskId);
+        }
+        // 第 144 轮 A 项：样板级迭代进度镜像同样清键（任务收尾后它不再是一笔订单，
+        // 留着只会占软上限；子样板识别只对「此刻活着」的任务生效，见 patternRemaining 的调用方）。
+        synchronized (TASK_PATTERN_PROGRESS) {
+            TASK_PATTERN_PROGRESS.remove(taskId);
+        }
+        if (RECORDS.isEmpty()) {
             return;
         }
         for (final Map.Entry<ResourceKey<Level>, Map<UUID, Record>> entry : RECORDS.entrySet()) {

@@ -210,6 +210,9 @@ EXPECTED_SITE_FILES = [
     "client/screen/CollectionInputFaceConfigScreen.java",
     "client/screen/CollectionMarkerConfigScreen.java",
     "client/screen/CollectionRangeConfigScreen.java",
+    # 第 145 轮新增：燃烧发电机界面（槽位物品 tooltip 由手动 renderTooltip 画，另加流体罐 /
+    # 火焰两个自绘 tooltip 站点）。
+    "client/screen/CombustionGeneratorScreen.java",
     "client/screen/IntermediateCacheScreen.java",
     # 第 95 轮新增：容器代理器界面终于覆写 render() 并手动 renderTooltip（此前是全工程唯一
     # 0 次 tooltip 调用的容器界面 ⇒ 槽位悬停无提示，用户实机反馈「容器代理器其实没有绘制的」）。

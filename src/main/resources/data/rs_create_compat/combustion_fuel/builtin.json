@@ -1,0 +1,27 @@
+{
+  "replace": false,
+  "_comment": [
+    "燃烧发电机的内置默认燃料表（第 145 轮新增，第 146 轮重新平衡）。整张表由数据包驱动：data/<namespace>/combustion_fuel/*.json。",
+    "【字段】energy = 一份燃料发多少 FE；per_tick = 每 tick 消耗几份（默认 1）。",
+    "  固体：item / tag，一份 = 1 个物品。例如 { \"item\": \"minecraft:coal\", \"energy\": 800 } = 每 tick 1 个 → 800 FE/t。",
+    "  流体：fluid / fluid_tag，必须写 amount（一份 = 多少 mB）。例如 { \"fluid\": \"minecraft:lava\", \"amount\": 100, \"energy\": 1000 } = 每 tick 100 mB → 1000 FE/t。",
+    "【标签】tag 是懒匹配：所有原木 = #minecraft:logs，所有木板 = #minecraft:planks（与物品 tag 同源）。",
+    "【怎么删掉 / 加强某一种】在自己的数据包里写 { \"remove\": [\"fluid:createdieselgenerators:diesel\"] } 删掉柴油；",
+    "  或在 entries 里用同一个 id 再写一条（后写覆盖先写）= 改数值。replace:true 会把整张内置表掀掉、只留你的条目。",
+    "【优先级】精确 item / fluid 永远优先于所有 tag；tag 按文件里的声明顺序匹配；后出现的条目覆盖先出现的同 id。",
+    "【机器内优先级】一台机器里同时有多种可用燃料时，永远先烧「每 tick 发电量最高」的那一种（FE/t 相同时按环形游标轮转，不会只吃第一格）。",
+    "【缺失的模组】createdieselgenerators 没装时，这两条流体会被安全跳过（只打一条日志，不影响其它燃料）。"
+  ],
+  "entries": [
+    { "item": "minecraft:coal", "energy": 800, "per_tick": 1 },
+    { "item": "minecraft:charcoal", "energy": 800, "per_tick": 1 },
+    { "item": "minecraft:coal_block", "energy": 8000, "per_tick": 1 },
+
+    { "tag": "minecraft:logs", "energy": 750, "per_tick": 1 },
+    { "tag": "minecraft:planks", "energy": 400, "per_tick": 1 },
+
+    { "fluid": "minecraft:lava", "amount": 100, "energy": 1000, "per_tick": 1 },
+    { "fluid": "createdieselgenerators:diesel", "amount": 100, "energy": 10000, "per_tick": 1 },
+    { "fluid": "createdieselgenerators:gasoline", "amount": 100, "energy": 10000, "per_tick": 1 }
+  ]
+}

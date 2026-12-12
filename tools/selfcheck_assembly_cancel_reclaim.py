@@ -91,12 +91,14 @@ has(chamber, "public boolean claimResidualInputReclaim() {",
     "锚点: 令牌是消费式领取（领取一次即作废）")
 # 本轮同步（旧口径 → 新口径）：挂起（frozen）时既不算「任务结束」（`!frozen &&`），
 # 也在冻结分支里把未用的一次性令牌立即作废 —— 用户要求「挂起当刻含搬运一起停」。
-check("锚点: 令牌只在「相关任务边沿」处发出（tickBusScheduler 里 gate/relevant 翻转的那一支），"
-      "并且「相关任务重新开跑」时立即作废（避免新任务刚喂进去的料被边沿令牌收回来）；"
+# 第 144 轮 B 项同步：结束边沿的判据从 relevant（相关任务超集）改成 goal（本产线订单），
+# 并加「任务表读不到时不算空闲」；冻结（frozen）时仍既不发放也立即作废。
+check("锚点: 令牌只在「本产线订单边沿」处发出（tickBusScheduler 里 goal 翻转的那一支），"
+      "并且「订单重新开跑」时立即作废（避免新任务刚喂进去的料被边沿令牌收回来）；"
       "冻结（frozen）时既不发放也立即作废",
       "if (taskEnded) {" in chamber
       and "busResidualInputToken = false;" in chamber
-      and "final boolean taskEnded = !frozen && ((busAutoCraftGate && !gate)" in chamber
+      and "final boolean taskEnded = !frozen && gate && busGoalTaskGate && !goal;" in chamber
       and "} else if (frozen) {" in chamber)
 check("锚点: 令牌的领取点是输入总线的全自动搬运（每次自动收回都问一次，领取即消费）",
       "chamber.claimResidualInputReclaim()" in import_strategy)

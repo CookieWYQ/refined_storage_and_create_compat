@@ -156,6 +156,12 @@ public class DecompositionGeneratorScreen extends AbstractContainerScreen<Decomp
     public void render(final GuiGraphics guiGraphics, final int mouseX, final int mouseY,
                        final float partialTick) {
         super.render(guiGraphics, mouseX, mouseY, partialTick);
+        // 第 145 轮（用户反馈「ToolTip 没被渲染」）：1.21.1 的 AbstractContainerScreen#render
+        // 方法体里<b>没有</b>任何 renderTooltip 调用（见 FEEnergyCubeScreen 的逐字节核实）。
+        // 这是原版特意留给子类的钩子：不手动调，输入格 / 升级格里的物品永远没有悬浮提示。
+        // 本界面此前只画了箭头自己的 tooltip，把这一条漏了 —— 现在补在 super.render 之后、
+        // 自定义箭头 tooltip 之前（物品提示优先，两者区域不重叠）。
+        renderTooltip(guiGraphics, mouseX, mouseY);
         drawProgressReadout(guiGraphics);
         drawArrowTooltip(guiGraphics, mouseX, mouseY);
     }

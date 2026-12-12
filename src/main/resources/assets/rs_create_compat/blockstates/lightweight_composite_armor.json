@@ -1,0 +1,7 @@
+{
+  "variants": {
+    "": {
+      "model": "rs_create_compat:block/lightweight_composite_armor"
+    }
+  }
+}

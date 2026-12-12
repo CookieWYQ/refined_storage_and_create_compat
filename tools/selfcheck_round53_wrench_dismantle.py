@@ -234,12 +234,18 @@ EXPECTED_BLOCKS = [
     # 第 101 轮新增（降解室发电机）：同一条「注册表命名空间 = 本模组」判据自动覆盖；
     # 内容物走 BlockContentReleaser（256 格主库存），方块类里没有扳手代码。
     "decomposition_generator",
+    # 第 145 轮新增（燃烧发电机）：同一条「注册表命名空间 = 本模组」判据自动覆盖；
+    # 内容物走 BlockContentReleaser（9 格固体燃料 + 流体罐），方块类里没有扳手代码。
+    "combustion_generator",
+    # 第 148 轮新增（轻质复合装甲块）：同一条「注册表命名空间 = 本模组」判据自动覆盖；
+    # 它是普通完整方块（无方块实体 / 无内容物），方块类里没有扳手代码。
+    "lightweight_composite_armor",
 ]
 registered = sorted(set(re.findall(r'BLOCKS\.register\("([^"]+)"', main)))
-check("本模组注册的方块清单与脚本登记的一致（20 个 = 17 台机器 + 3 个框架方块）",
+check("本模组注册的方块清单与脚本登记的一致（22 个 = 18 台机器 + 3 个框架方块 + 1 个建材方块）",
       registered == sorted(EXPECTED_BLOCKS),
       "实际 %d 个：%s" % (len(registered), ",".join(registered)))
-check("覆盖判据是「注册表命名空间 = 本模组」（全部 20 个注册项天然在册）",
+check("覆盖判据是「注册表命名空间 = 本模组」（全部 22 个注册项天然在册）",
       is_dismantlable is not None
       and "BuiltInRegistries.BLOCK.getKey(block)" in is_dismantlable
       and "RS_Create_Compat.MODID.equals(id.getNamespace())" in is_dismantlable)

@@ -38,4 +38,12 @@ public interface RsccExternalTaskPatternAccessor {
     /** 只读：这条任务<b>已经从外部产线收到</b>的完整迭代数（= 已交付件数，见类注释的证据链）。 */
     @Accessor("iterationsReceived")
     long rscc$receivedIterations();
+
+    /**
+     * 只读：这条任务<b>计划</b>向外部产线派发的完整迭代数（{@code iterationsReceived} 的上限）。
+     * <p>第 144 轮 A 项修复用：父订单把本模组样板当子样板时，任务根产物不是本产线产物，
+     * 但子样板自己的「计划 − 已收」就是本产线还要交付的件数（{@code 0..planned}）。</p>
+     */
+    @Accessor("originalIterationsToSendToSink")
+    long rscc$plannedIterations();
 }

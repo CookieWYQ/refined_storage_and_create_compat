@@ -10,6 +10,7 @@
     "rs_create_compat:infinite_separation_frame",
     "rs_create_compat:intermediate_cache",
     "rs_create_compat:inventory_proxy",
+    "rs_create_compat:lightweight_composite_armor",
     "rs_create_compat:network_resource_receiver",
     "rs_create_compat:network_resource_requester",
     "rs_create_compat:quantity_keeper",

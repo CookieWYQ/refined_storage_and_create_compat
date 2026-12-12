@@ -218,4 +218,12 @@ public final class ClientPayloadSink implements ClientPayloadHooks.Sink {
         // 只写数据、不碰任何界面 —— JEI 在它自己的重载时机重新读（进服时本包先到，赶得上同一次重建）。
         cretae.cookiewyq.rs_create_compat.support.DecompositionDisplayCache.accept(packet.entries());
     }
+
+    @Override
+    public void syncCombustionDisplay(final cretae.cookiewyq.rs_create_compat.network
+                                          .SyncCombustionDisplayPacket packet) {
+        // 燃烧发电机（第 145 轮）：JEI 的「燃烧发电」分类页只读这份镜像。
+        // 只写数据、不碰任何界面 —— JEI 在它自己的重载时机重新读。
+        cretae.cookiewyq.rs_create_compat.support.CombustionDisplayCache.accept(packet.entries());
+    }
 }

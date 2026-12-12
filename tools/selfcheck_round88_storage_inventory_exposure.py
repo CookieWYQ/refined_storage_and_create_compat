@@ -185,6 +185,16 @@ STORAGE_BLOCKS = {
         "item": "blockEntity.getInventory()", "fluid": None,
         "mode": "raw_inventory_any_side",
     },
+    # 第 145 轮新增：燃烧发电机。与降解室发电机同一档：库存原样暴露给任意方向
+    # （可被管道 / 漏斗 / 输出总线填入 / 抽出）；另外还暴露一个流体罐（任意方向，
+    # 过滤在 FluidTank 的 validator = 燃料表）。
+    # 第 146 轮：用户明确要求固体槽「默认也是什么都放进去的，但是只会消耗可以使用的」
+    # ⇒ 库存**不再**有 isItemValid 白名单，因此单独一档 unfiltered：允许且要求「没有白名单 + 真库存」，
+    # 是否被消耗由 tick 逻辑里的燃料表判定（不是靠槽位拒绝）。
+    "CombustionGeneratorBlockEntity": {
+        "item": "blockEntity.getInventory()", "fluid": "blockEntity.getFluidHandler()",
+        "mode": "raw_inventory_any_side_unfiltered",
+    },
     "SequenceAssemblyExecutorBlockEntity": {
         "item": "ViewOnlyHandlers.item", "fluid": None,
         "mode": "view_only",
@@ -363,21 +373,27 @@ def audit(sources):
                             and not WRITABLE_SINK_FLUID_RE.search(block):
                         problems.append("③ %s 的流体可写包装没有接到 "
                                         "blockEntity::fillFluidFromExternal" % be)
-        if entry["mode"] == "raw_inventory_any_side":
-            # 原始库存档（降解室发电机）：三个硬要求，缺一即判负。
+        if entry["mode"] in ("raw_inventory_any_side", "raw_inventory_any_side_unfiltered"):
+            # 原始库存档（降解室 / 燃烧发电机）：共同硬要求。
             for block in item_blocks:
                 if "direction == null" in block or "direction==null" in block:
                     problems.append("③ %s 的原始库存暴露带了「direction == null」分支"
                                     "（用户要求 inventory 提供者无方向限制）" % be)
                 if "ViewOnlyHandlers" in block:
-                    problems.append("③ %s 是 raw_inventory_any_side，却包了 ViewOnlyHandlers"
+                    problems.append("③ %s 是原始库存暴露，却包了 ViewOnlyHandlers"
                                     "（本机需要可进可出）" % be)
                 if entry["item"] not in block:
                     problems.append("③ %s 没有返回真实库存（期望 %s）" % (be, entry["item"]))
             raw_src = sources[BE_DIR + "/" + be + ".java"]["raw"]
-            # 过滤必须落在 inventory 自己的 isItemValid 上（否则任何物品都能塞进去）
-            if "boolean isItemValid(" not in raw_src:
-                problems.append("③ %s 的 inventory 没有 isItemValid 过滤（木头也能塞进去）" % be)
+            if entry["mode"] == "raw_inventory_any_side":
+                # 过滤必须落在 inventory 自己的 isItemValid 上（否则任何物品都能塞进去）
+                if "boolean isItemValid(" not in raw_src:
+                    problems.append("③ %s 的 inventory 没有 isItemValid 过滤（木头也能塞进去）" % be)
+            else:
+                # 第 146 轮：用户明确要求「什么都放得进去，只消耗能用的」⇒ 反过来要求**没有**白名单
+                if "boolean isItemValid(" in raw_src:
+                    problems.append("③ %s 是 unfiltered 档，却又写了 isItemValid 白名单"
+                                    "（用户要求固体槽什么都能放）" % be)
             # 拆方块结算必须走 BlockContentReleaser（256 格内容物不能凭空消失）。
             # 结算点允许两种落点：方块实体自己（onRemove / getDrops）或**方块类**（本机就是后者：
             # DecompositionGeneratorBlock#onRemove 结算 256 格 + getDrops 抑制原版战利品）。

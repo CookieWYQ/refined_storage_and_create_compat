@@ -116,6 +116,14 @@ public final class DecompositionGeneratorJeiCategory extends AbstractRecipeCateg
         "jei.rs_create_compat.decomposition_generator.arrow_tip_speed";
     private static final String KEY_ARROW_TIP_STACK =
         "jei.rs_create_compat.decomposition_generator.arrow_tip_stack";
+    /**
+     * 「发电需求」整句（第 145 轮用户口径：每 tick 消耗多少物品 / 多少 mB → 发多少电）。
+     *
+     * <p>上一版只有悬停箭头时才给两句「升级怎么影响数值」，玩家在页面上看不到
+     * 「到底消耗 / 产出多少」的完整口径。现在<b>页面任何空白处</b>都会给这一句，
+     * 箭头区域再额外给升级说明 —— 鼠标落在文字 / 箭头上都能看见，不再依赖"恰好悬停到那 24×16 像素"。</p>
+     */
+    private static final String KEY_CONSUME = "jei.rs_create_compat.decomposition_generator.consume";
 
     public DecompositionGeneratorJeiCategory(final RecipeType<DecompositionJeiRecipe> recipeType,
                                              final Component title, final IDrawable icon) {
@@ -198,9 +206,30 @@ public final class DecompositionGeneratorJeiCategory extends AbstractRecipeCateg
 
     // ==================== 悬停箭头：升级怎么影响数值（纯定性） ====================
 
+    /**
+     * 悬停 tooltip：<b>整页任意空白处</b>都给「发电需求」整句，箭头区域再加两句升级说明。
+     *
+     * <h2>为什么不再只判断箭头矩形</h2>
+     * <p>第 145 轮用户反馈「ToolTip 没有被渲染」：旧实现只在鼠标正好落在 24×16 的箭头精灵里
+     * 才 add()，而 JEI 的箭头 widget 本身可以吃掉鼠标事件 / 玩家通常把鼠标停在文字或槽位上，
+     * 体验上就是「这一页没有 tooltip」。现在判据改成<b>整页范围</b>（JEI 只在鼠标不在槽位上时
+     * 才调用本方法，物品槽自己的 tooltip 不受影响），箭头矩形只决定「要不要多给升级说明」。</p>
+     * <p>几何判据与 {@link #WIDTH} / {@link #HEIGHT} 同源，不写裸数字；越界直接返回，
+     * 保证 tooltip 不会出现在 JUMP 页外。</p>
+     */
     @Override
     public void getTooltip(final ITooltipBuilder tooltip, final DecompositionJeiRecipe recipe,
                            final IRecipeSlotsView recipeSlotsView, final double mouseX, final double mouseY) {
+        if (mouseX < 0.0D || mouseX >= WIDTH || mouseY < 0.0D || mouseY >= HEIGHT) {
+            return;
+        }
+        // 发电需求：每 X 刻消耗 1 个 · 平均 a 个/刻 · 单件 b FE · 平均 c FE/t
+        final double itemsPerTick = recipe.time() <= 0 ? 0.0D : 1.0D / (double) recipe.time();
+        tooltip.add(Component.translatable(KEY_CONSUME,
+            recipe.time(),
+            RsccJeiText.grouped(recipe.energy()),
+            RsccJeiText.rate(itemsPerTick),
+            RsccJeiText.rate(recipe.energyPerTick())));
         if (mouseX < ARROW_X || mouseX >= ARROW_X + DecompositionGeneratorSpec.ARROW_WIDTH
             || mouseY < ARROW_Y || mouseY >= ARROW_Y + DecompositionGeneratorSpec.ARROW_HEIGHT) {
             return;

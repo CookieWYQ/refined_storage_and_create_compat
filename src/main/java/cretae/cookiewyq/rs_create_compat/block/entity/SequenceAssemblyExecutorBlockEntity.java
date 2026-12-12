@@ -20,6 +20,8 @@ import com.refinedmods.refinedstorage.common.support.resource.ItemResource;
 import com.refinedmods.refinedstorage.neoforge.api.RefinedStorageNeoForgeApi;
 import cretae.cookiewyq.rs_create_compat.RS_Create_Compat;
 import cretae.cookiewyq.rs_create_compat.item.SequenceAssemblyPatternItem;
+import cretae.cookiewyq.rs_create_compat.data.SequencePatternData;
+import cretae.cookiewyq.rs_create_compat.support.AssemblyPatternIndex;
 import cretae.cookiewyq.rs_create_compat.network.SequenceAssemblyExecutorNetworkNode;
 import cretae.cookiewyq.rs_create_compat.support.MarkerEntry;
 import cretae.cookiewyq.rs_create_compat.support.MultiFluidCache;
@@ -215,7 +217,67 @@ public class SequenceAssemblyExecutorBlockEntity
                 ? null
                 : RefinedStorageApi.INSTANCE.getPattern(stack, level).orElse(null);
             mainNetworkNode.setPattern(i, pattern);
+            registerPatternRecipeIndex(stack, pattern);
         }
+    }
+
+    /**
+     * <b>第 144 轮 A 项</b>：把「RS 样板对象 → 本模组的序列装配配方 id」登记进
+     * {@link AssemblyPatternIndex}，供执行仓识别「父订单把本模组样板当子样板」的场景。
+     *
+     * <p>配方 id 的取法（按可靠性排序）：① 总样板里各步记录的 {@code UnitEntry#recipe()}
+     * （JEI 导入时写入，正常都非空）；② 没记录时用「主产物 + loops」在配方管理器里找
+     * <b>唯一</b>命中的序列装配配方（多条命中 ⇒ 不猜，宁可只让直接下单生效，绝不串配方）。
+     * 两样都拿不到就不登记（该样板仍按旧口径工作，行为与修复前一致，不会更差）。</p>
+     */
+    private void registerPatternRecipeIndex(@org.jetbrains.annotations.Nullable final ItemStack stack,
+                                            @org.jetbrains.annotations.Nullable final Pattern pattern) {
+        if (level == null || level.isClientSide() || pattern == null || stack == null || stack.isEmpty()) {
+            return;
+        }
+        final SequencePatternData.AssemblyData assembly = SequencePatternData.readAssembly(stack, level.registryAccess());
+        if (assembly == null) {
+            return;
+        }
+        String recipeId = null;
+        for (final SequencePatternData.UnitEntry unit : assembly.units()) {
+            if (unit != null && unit.recipe() != null && !unit.recipe().isEmpty()) {
+                recipeId = unit.recipe();
+                break;
+            }
+        }
+        if (recipeId == null) {
+            recipeId = resolveRecipeIdFromLevel(assembly);
+        }
+        AssemblyPatternIndex.register(pattern, recipeId);
+    }
+
+    /** {@link #registerPatternRecipeIndex} 的兜底：按「主产物 + loops」找唯一命中的序列装配配方。 */
+    @org.jetbrains.annotations.Nullable
+    private String resolveRecipeIdFromLevel(final SequencePatternData.AssemblyData assembly) {
+        if (level == null || assembly.results().isEmpty()) {
+            return null;
+        }
+        final ItemStack main = assembly.results().get(0).stack();
+        if (main.isEmpty()) {
+            return null;
+        }
+        String found = null;
+        for (final net.minecraft.world.item.crafting.RecipeHolder<?> holder : level.getRecipeManager()
+            .getAllRecipesFor(com.simibubi.create.AllRecipeTypes.SEQUENCED_ASSEMBLY.getType())) {
+            if (!(holder.value() instanceof final com.simibubi.create.content.processing.sequenced.SequencedAssemblyRecipe recipe)) {
+                continue;
+            }
+            final ItemStack result = recipe.getResultItem(level.registryAccess());
+            if (result.isEmpty() || !result.is(main.getItem()) || recipe.getLoops() != assembly.loops()) {
+                continue;
+            }
+            if (found != null) {
+                return null; // 多条命中 ⇒ 不猜（绝不把子样板订单归错配方）
+            }
+            found = holder.id().toString();
+        }
+        return found;
     }
 
     private void onPatternSlotChanged(final int index) {
@@ -226,6 +288,7 @@ public class SequenceAssemblyExecutorBlockEntity
                 ? null
                 : RefinedStorageApi.INSTANCE.getPattern(stack, level).orElse(null);
             mainNetworkNode.setPattern(index, pattern);
+            registerPatternRecipeIndex(stack, pattern);
             if (pattern != null) {
                 // 成就触发点：放进的这张总样板真的解析成了 RS Pattern（服务端；重复 fire 由原版去重）
                 cretae.cookiewyq.rs_create_compat.advancement.RsccAdvancements.onAssemblyPatternLoaded(this);

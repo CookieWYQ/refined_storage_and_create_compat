@@ -300,6 +300,26 @@ public class RS_Create_Compat {
             () -> new MenuType<>((id, inventory) -> new cretae.cookiewyq.rs_create_compat.menu.DecompositionGeneratorMenu(id, inventory),
                 FeatureFlags.DEFAULT_FLAGS));
 
+    // ========== 燃烧发电机（第 145 轮新增） ==========
+    // 固体燃料 / 流体燃料 → 立刻消耗、立刻发电；燃料数值全部由数据包 combustion_fuel/*.json 决定。
+    public static final DeferredBlock<cretae.cookiewyq.rs_create_compat.block.CombustionGeneratorBlock> COMBUSTION_GENERATOR_BLOCK =
+        BLOCKS.register("combustion_generator", () -> new cretae.cookiewyq.rs_create_compat.block.CombustionGeneratorBlock(
+            BlockBehaviour.Properties.of().strength(2.0F, 6.0F).sound(net.minecraft.world.level.block.SoundType.STONE)
+        ));
+    public static final DeferredItem<com.refinedmods.refinedstorage.common.support.BaseBlockItem> COMBUSTION_GENERATOR_ITEM =
+        ITEMS.register("combustion_generator", () -> new cretae.cookiewyq.rs_create_compat.item.RsccHelpBlockItem(
+            COMBUSTION_GENERATOR_BLOCK.get(),
+            Component.translatable("block.rs_create_compat.combustion_generator.help")
+        ));
+    public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<cretae.cookiewyq.rs_create_compat.block.entity.CombustionGeneratorBlockEntity>> COMBUSTION_GENERATOR_BLOCK_ENTITY =
+        BLOCK_ENTITIES.register("combustion_generator",
+            () -> BlockEntityType.Builder.of(cretae.cookiewyq.rs_create_compat.block.entity.CombustionGeneratorBlockEntity::new,
+                COMBUSTION_GENERATOR_BLOCK.get()).build(null));
+    public static final DeferredHolder<MenuType<?>, MenuType<cretae.cookiewyq.rs_create_compat.menu.CombustionGeneratorMenu>> COMBUSTION_GENERATOR_MENU =
+        MENUS.register("combustion_generator",
+            () -> new MenuType<>((id, inventory) -> new cretae.cookiewyq.rs_create_compat.menu.CombustionGeneratorMenu(id, inventory),
+                FeatureFlags.DEFAULT_FLAGS));
+
     // 定量保持器
     public static final DeferredBlock<QuantityKeeperBlock> QUANTITY_KEEPER_BLOCK =
         BLOCKS.register("quantity_keeper", () -> new QuantityKeeperBlock(
@@ -706,6 +726,26 @@ public class RS_Create_Compat {
             CAMOUFLAGE_FRAME_BLOCK_ENTITY.get(), pos, state);
     }
 
+    // ========== 轻质复合装甲块（第 147 轮新增：Create 航空学建材） ==========
+    // 用户要「又轻、撞不碎」的建材。行为本身是普通完整方块：轻 / 撞不碎全部交给 Sable 的
+    // 数据包物理属性 —— data/sable/tags/block/super_light.json 把质量定成 0.25，
+    // 且不进 #sable:fragile、不实现 BlockWithSubLevelCollisionCallback（原因见方块类 javadoc）。
+    public static final DeferredBlock<cretae.cookiewyq.rs_create_compat.block.LightweightCompositeArmorBlock>
+        LIGHTWEIGHT_COMPOSITE_ARMOR_BLOCK =
+        BLOCKS.register("lightweight_composite_armor",
+            () -> new cretae.cookiewyq.rs_create_compat.block.LightweightCompositeArmorBlock(
+                BlockBehaviour.Properties.of()
+                    .strength(5.0F, 1200.0F)
+                    .sound(net.minecraft.world.level.block.SoundType.METAL)
+                    .mapColor(net.minecraft.world.level.material.MapColor.METAL)
+                    .requiresCorrectToolForDrops()));
+    public static final DeferredItem<com.refinedmods.refinedstorage.common.support.BaseBlockItem>
+        LIGHTWEIGHT_COMPOSITE_ARMOR_ITEM =
+        ITEMS.register("lightweight_composite_armor",
+            () -> new cretae.cookiewyq.rs_create_compat.item.RsccHelpBlockItem(
+                LIGHTWEIGHT_COMPOSITE_ARMOR_BLOCK.get(),
+                Component.translatable("block.rs_create_compat.lightweight_composite_armor.help")));
+
     // 创造模式标签页
     public static final DeferredHolder<CreativeModeTab, CreativeModeTab> CREATIVE_TAB =
         CREATIVE_MODE_TABS.register("rs_create_compat", () -> CreativeModeTab.builder()
@@ -730,6 +770,7 @@ public class RS_Create_Compat {
                 output.accept(FE_ENERGY_CUBE_ITEM.get()); // FE 能量立方（5000 万 FE / 相邻容量共享 / 网络备用电池）
                 output.accept(ELECTRIC_JETPACK.get()); // 电动飞行背包（创造式飞行，按 FE 耗电）
                 output.accept(DECOMPOSITION_GENERATOR_ITEM.get()); // 降解室发电机（植物降解发电 / 数据包可扩展）
+                output.accept(COMBUSTION_GENERATOR_ITEM.get()); // 燃烧发电机（固体/流体燃料立刻发电 / 数据包可扩展）
                 output.accept(QUANTITY_KEEPER_ITEM.get());
                 output.accept(ADVANCED_QUANTITY_KEEPER_ITEM.get());
                 output.accept(SCHEMATIC_LOADER_ITEM.get());
@@ -750,6 +791,7 @@ public class RS_Create_Compat {
                 output.accept(SEPARATION_FRAME_ITEM.get()); // 分隔框架（可消耗 / 可回收）
                 output.accept(INFINITE_SEPARATION_FRAME_ITEM.get()); // 无限分隔框架（不消耗 / 不回收 / 带光泽）
                 output.accept(CAMOUFLAGE_FRAME_ITEM.get()); // 伪装框架
+                output.accept(LIGHTWEIGHT_COMPOSITE_ARMOR_ITEM.get()); // 轻质复合装甲块（航空学建材：轻 + 撞不碎）
             })
             .build());
 
@@ -783,6 +825,7 @@ public class RS_Create_Compat {
         modEventBus.addListener(cretae.cookiewyq.rs_create_compat.item.FEEnergyCubeItem::registerCapabilities);
         // 降解室发电机：物品 handler（可进可出）+ FE（只出）+ RS 网络节点容器
         modEventBus.addListener(cretae.cookiewyq.rs_create_compat.block.entity.DecompositionGeneratorBlockEntity::registerCapabilities);
+        modEventBus.addListener(cretae.cookiewyq.rs_create_compat.block.entity.CombustionGeneratorBlockEntity::registerCapabilities);
         modEventBus.addListener(QuantityKeeperBlockEntity::registerCapabilities);
         modEventBus.addListener(AdvancedQuantityKeeperBlockEntity::registerCapabilities);
         modEventBus.addListener(SchematicLoaderBlockEntity::registerCapabilities);
@@ -866,6 +909,9 @@ public class RS_Create_Compat {
         // 更早的 100 万）。用户明确要求「范围充电器的缓存也改到 5000 万」，所以这里做一次性迁移：
         // 只改「恰好等于历史默认值」的实例，玩家自己调过的数值一律不动（绝不覆盖玩家配置）。
         Config.migrateLegacyRangeChargerCapacity();
+        // 第 146 轮：燃烧发电机流体罐从历史默认 16,000 mB（16 桶）一次性迁移到 100,000 mB（100 桶）。
+        // 同样只动「恰好等于历史默认值」的实例，玩家自己调过的容量原样保留。
+        Config.migrateLegacyCombustionTankCapacity();
         // 注册通用存储类型（必须在任何磁盘数据序列化之前注册，供 RS 存档编解码使用）
         RefinedStorageApi.INSTANCE.getStorageTypeRegistry().register(
             ResourceLocation.fromNamespaceAndPath(MODID, "universal"),
@@ -1061,6 +1107,14 @@ public class RS_Create_Compat {
             cretae.cookiewyq.rs_create_compat.network.SyncDecompositionDisplayPacket.TYPE,
             cretae.cookiewyq.rs_create_compat.network.SyncDecompositionDisplayPacket.STREAM_CODEC,
             cretae.cookiewyq.rs_create_compat.network.SyncDecompositionDisplayPacket::handle
+        );
+        // 燃烧发电机（第 145 轮）：JEI「燃烧发电」分类页的数据源（S2C 整表快照）。
+        // 为什么必须下发：燃料表是数据包驱动的、加载器只在服务端跑，专用服务器上客户端那张表恒空。
+        // 发送时机见 network/CombustionDisplaySync（OnDatapackSyncEvent：进服 + /reload）。
+        registrar.playToClient(
+            cretae.cookiewyq.rs_create_compat.network.SyncCombustionDisplayPacket.TYPE,
+            cretae.cookiewyq.rs_create_compat.network.SyncCombustionDisplayPacket.STREAM_CODEC,
+            cretae.cookiewyq.rs_create_compat.network.SyncCombustionDisplayPacket::handle
         );
         // 范围充电器：充电过滤（黑/白名单 + 掉落物 / 玩家身上物品 / 玩家 三类名单）。
         // 打开链路：界面按钮 → C2S「请给我权威快照」 → BE 回 S2C 快照 → 客户端据此打开子界面。

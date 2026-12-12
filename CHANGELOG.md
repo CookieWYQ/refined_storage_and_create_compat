@@ -6,6 +6,140 @@
 > 说明：`1.0.0` 是**首个正式版本**。仓库中可见的 `0.0.1-SNAPSHOT` 是开发期版本号，
 > 开发期的改动**未按版本切分**，因此本文件不臆造更早的版本号与日期，全部归入 `1.0.0`。
 
+## [1.2.4] - 2026-12-12
+
+> `1.2.4` 修掉燃烧发电机界面的两个「真实观感缺陷」（截图里的「箭头」= 旧火焰 uv 抠错
+> 资源包底图；流体罐 = 一根 tint 纯色白条），把顶部四组元素重排成一行；
+> 同时新增 Create 航空学建材「轻质复合装甲块」（又轻、又撞不碎）。
+> 落地记录 = `docs/ROUND147_GUI_AND_FLUID.md`、`docs/ROUND148_LIGHTWEIGHT_ARMOR.md`。
+
+### 变更（第 147 轮：燃烧发电机界面 / 流体渲染）
+
+- **火焰精灵修复**：旧代码从 `furnace.png` 的 `(176,0)` 抠火焰 —— 1.20.2 起原版已把火焰拆成
+  独立 sprite，且用户整合包的 Create 风格界面包会重画 `furnace.png`，于是抠出「棕色方块 + 白条」
+  （用户截图里被当成「箭头」）。改用 `blitSprite(container/furnace/lit_progress)`，资源包可覆盖；
+  不工作时同一精灵压暗，位置仍是 JEI 燃烧配方可点区域。
+- **顶部布局重排**：4×4 燃料格（8..80）→ 流体罐（94..110）→ 火焰（124..138）→ 能量条（152..168），
+  间距统一 14px、左右留白 8px；罐 / 能量条高度都改成 70（= 燃料格 4 行实际高度），三组上下对齐。
+- **流体罐画真贴图**：`drawTankFluid` 改为 RS `AbstractFluidRenderer` 同款画法 ——
+  流体 still 贴图 + tint 顶点色、16×16 从罐底向上平铺（顶部残格只采该贴图底部若干行），
+  不再是一根 tint 纯色柱（柴油这类白色 tint 的流体不再显示为白条）；贴图缺失时仍有纯色兜底。
+- **能量条保持不变**：仍是全模组唯一的 `RsccEnergyBar`（RS 原版 `ProgressWidget` + 1px 黑框 +
+  `#2C2C2C` 槽底），只把高度从 51 改成 70（RS sprite 本身就是 16×70）。
+- **渲染顺序**：液体是直接 `Tesselator` 绘制（RS 同款），画前先 `guiGraphics.flush()`，
+  避免背景 / 槽底缓冲后刷把液体盖掉。
+
+### 新增（第 148 轮：轻质复合装甲块）
+
+- 新方块 **轻质复合装甲块**（`lightweight_composite_armor`）：普通完整方块，无方块实体；
+  硬度 5.0 / 爆炸抗性 1200 / 需铁镐（`#minecraft:needs_iron_tool`）/ 金属音色。
+- **轻**：`data/sable/tags/block/super_light.json` 把它登记进 Sable 的 `#sable:super_light`，
+  物理质量 = **0.25**（石头 2.0、木板 0.5、羊毛 0.25）。
+- **撞不碎**：不实现 `BlockWithSubLevelCollisionCallback`、不进 `#sable:fragile` ——
+  Sable 只给 fragile 方块挂 4 m/s 的撞击破碎回调，所以本方块在航空学里是实心碰撞体，
+  撞上去不会碎、飞行器也不会穿过去。
+- **外观**：16×16 程序生成（钢框 + 45° 碳纤维斜纹芯 + 四角黄铜铆钉），
+  生成脚本 `tools/gen_lightweight_composite_armor_texture.py`。
+- **合成**：3×3 `III / IHI / III`，`I` = `create:iron_sheet`（8 张铁板）、`H` = `minecraft:honeycomb`
+  （蜂窝夹层芯材），产出 **4** 块。
+- 资源齐全：blockstate / 方块模型 / 物品模型 / 战利品表 / 中英双语 lang / 创造页条目。
+
+
+
+> `1.2.3` 按用户口径把「燃烧发电机」从 9 格 / 16 桶改成 **16 格 / 100 桶**，
+> 补上 **高热量优先**、**固体槽什么都能放 / 物品与流体全向可插可抽**，
+> 并按新数值重新平衡（煤 800、煤炭块 8,000、原木 750、木板 400、岩浆 1,000、柴油 / 汽油 10,000 FE/t）。
+> 落地记录 = `docs/ROUND146_COMBUSTION_REBALANCE.md`。
+
+### 变更（第 146 轮：燃烧发电机）
+
+- **16 格固体燃料**：从 3 × 3 改成 4 × 4（与降解室发电机同口径），界面从 176×166 变成 176×182，
+  玩家背包 / 快捷栏随之下移；52 个槽框全部由 `tools/make_gui_bg.py --slots-menu` 烘进 PNG。
+- **100 桶流体罐**：`combustionGeneratorTankCapacity` 默认 16,000 → **100,000 mB（100 桶）**；
+  老配置文件里恰好还是历史默认值 `16000` 的实例会在启动时**自动迁移**到 `100000`
+  （玩家自己调过的值保留，日志打 `[rscc-config]`）。
+- **固体槽不再限制物品类型**：默认「什么都能放进去」，机器只消耗数据包燃料表认得的，
+  不认得的物品原样保留；Shift 点击也不再按燃料白名单拒绝。
+- **库存完整暴露**：16 格物品库存与流体罐都通过 `Capabilities.ItemHandler.BLOCK` /
+  `Capabilities.FluidHandler.BLOCK` 暴露给所有面，**插入与抽取都可用**（管道 / 漏斗 / 手持桶）。
+- **高热量优先**：一台机器里同时有多种可用燃料时，按 **FE/t 从高到低**消耗（固液统一比较），
+  同值按环形游标轮转；缓存空间只够低热燃料时先烧低热的，不空转。
+- **重新平衡**（消耗量不变，仍每 tick 1 份）：煤 / 木炭 800 FE/个、煤炭块 8,000、原木 750、木板 400、
+  岩浆 1,000 FE/100 mB、柴油 10,000、汽油 10,000。全部仍可在数据包里逐条改写。
+- **界面能量条**：与范围充电器 / 降解室发电机同一条 `RsccEnergyBar`（RS 原版 ProgressWidget，
+  高 51），悬停显示「存量 / 容量 FE」与本 tick 状态；JEI tooltip 追加「高热量优先」说明。
+
+## [1.2.2] - 2026-12-12
+
+> `1.2.2` 新增「燃烧发电机」（固体 / 流体燃料立刻发电，燃料表 100% 数据包驱动），并修掉降解室发电机的
+> ToolTip 两处真实缺陷（机器界面漏调 `renderTooltip`、JEI 页 tooltip 只在箭头矩形里出现），
+> 同时新增一条通用质检：每个容器界面必须手动渲染一次 tooltip。落地记录 = `docs/ROUND145_COMBUSTION_GENERATOR.md`。
+
+### 新增（第 145 轮：燃烧发电机）
+
+- **燃烧发电机 `combustion_generator`**：9 格固体燃料 + 流体燃料罐，**燃料到位下一 tick 就扣燃料、写电**
+  （不是熔炉式进度条）；缓存空间不够一份就一份都不扣。缓存默认 **50,000,000 FE（50 MFE）**、只输出；
+  RS 网络能量池 + 相邻六面推送（默认 10,000 FE/t）；手持桶右键可直接往罐里倒燃料。
+- **数据驱动燃料表**：`data/<namespace>/combustion_fuel/*.json` 支持 `item` / `tag` / `fluid` / `fluid_tag` +
+  `energy` / `amount` / `per_tick`，以及 `replace` / `remove` / `mod_loaded`。内置默认：煤 16,000 FE/个、
+  原木 4,000、木板 1,000、岩浆 2,000 FE/100 mB、柴油 120,000、汽油 160,000（均每 tick 1 份）。
+  删柴油 = `"remove": ["fluid:createdieselgenerators:diesel"]`；加强岩浆 = 同 id 再写一条覆盖。
+  **代码里没有写死任何燃料 id / 数值**（自检 A3 盯）。
+- **JEI「燃烧发电」分类**：逐条写出「每 tick 消耗多少物品 / 多少 mB → 发多少 FE/t」与单份口径；
+  tooltip 覆盖整页；点界面火焰跳 JEI；专服数据由 `OnDatapackSyncEvent` 整表下发
+  （`SyncCombustionDisplayPacket` + `CombustionDisplayCache`）。
+- **界面**：`tools/make_gui_bg.py` 生成的 176×166 九宫格背景（45 槽框烘焙），`renderBg` 一次 9 参 blit；
+  能量条 / 流体罐 / 火焰均有 tooltip（数据槽大数值拆 low/high 传输，避免原版 short 截断）。
+
+### 修复（第 145 轮：ToolTip）
+
+- **降解室发电机界面：槽位物品没有悬浮提示。** 1.21.1 的 `AbstractContainerScreen#render` 不调用
+  `renderTooltip`（原版留给子类的钩子），本界面此前只画箭头自己的提示。已补
+  `renderTooltip(guiGraphics, mouseX, mouseY)`。
+- **降解室发电机 JEI 页：tooltip 几乎看不到。** 旧判据只在 24×16 箭头矩形里，玩家停在文字 / 槽位上永远看不到；
+  现在覆盖整页并给出完整「发电需求」（每 X 刻消耗 1 个、单件发电 FE、平均 FE/t），箭头区域保留升级说明。
+- **新增通用质检 `tools/selfcheck_gui_tooltip_render.py`**：每个 `AbstractContainerScreen` 子类必须在
+  `render` 方法体里手动调一次 `renderTooltip(...)`；每个 JEI 分类必须覆写 `getTooltip` 且至少 add 一行；
+  含 4 条反例自证（54 断言 / 0 失败）。
+
+## [1.2.1] - 2026-12-12
+
+> `1.2.1` 是 `1.2.0` 之后的补丁版：两轮序列装配链路修复（第 143 轮「优先使用中间产物」/ 重复订单 +
+> 第 144 轮整链审计 2 处 + 用户拍板的 144-A/B/E/S 4 项）。**不需要重建世界 / 重放机器 / 重新生成样板**；
+> 行为差异只出现在「槽位里还留着旧中间产物」「父订单把序列件当原料」「取消 / 挂起任务」这几类场景。
+
+### 修复（第 144 轮：整条合成链端到端审计 + 取消/收尾任务识别 + 交付镜像淘汰口径）
+
+用户原话（2026-12-12 00:04）：「你再进行一些检测，再看一下有没有什么逻辑错误。把正一条和成链从头到尾整条都捋一遍，看有没有什么错误。」落地记录 = `docs/ROUND144_CHAIN_AUDIT.md`（含 S0–S7 八段走查与 22 条发现、其中 2 条已修）。
+
+- **错误 C（已修）：取消 / 收尾后的任务仍被当成「活订单」。** RS 原生取消只把状态置为 `RETURNING_INTERNAL_STORAGE` + `cancelled=true`，任务在内部暂存还完前**仍留在 `getStatuses()` 里**；本仓此前所有任务遍历只筛「挂起」、从不看 `TaskStatus.state()`，于是取消后仍按未完成订单继续起件 / 备料 / 生产（网络满、暂存还不回去时可长期如此）。修法：新增 `isLiveTask(TaskStatus)`（只读状态字段，穷举 switch、无 default），只把 `READY / EXTRACTING_INITIAL_RESOURCES / RUNNING` 视为活任务，并在 `relevantTaskState` / `hasGoalTask` / `orderedRecipes` / `remainingOrderUnitsFor` / `computeRemainingOrderUnits` / `orderDeliveredInFull` / `deliveredUnitsForRecipe` 七处加过滤。正常完成的任务本就交付满，排除后由既有「读得到但无需求 ⇒ `NO_ORDER_READABLE`」升级为「一件都不放行」，行为等价、只提前收尾。
+- **错误 D（已修）：交付镜像按「插入顺序」淘汰，可能把仍在跑的老任务的已交付量清零。** `AssemblyWatchdog.TASK_DELIVERED` 是执行仓「剩余量」的唯一权威读数（root EXTERNAL 样板的 `iterationsReceived` 镜像）；旧实现普通 `HashMap` + 512 条软上限、按插入顺序删最老键 ⇒ 长会话里第 513 个任务出现时，最早创建但仍在跑的大订单读数被清零 ⇒ remaining 回到整单量 ⇒ 超额生产。修法：外层表改**访问顺序** `LinkedHashMap(…, true)`（活跃任务每 tick 被读写、自然留在队尾），并在 `onTaskTerminated` 显式清掉该任务镜像键（清理放在 `RECORDS.isEmpty()` 早退之前）。
+- **审计发现但未修（需要拍板 / 实机取证，详见落地文档 §三）**：144-A 序列装配件被当作其它配方原料（父订单 / 子样板）时 BUS 模式整条产线不开工（`hasGoalTask` 只看任务根产物）【已于同日复修，见下一条】；144-B 结束边沿被「相关但非本订单」的供料任务挡住 ⇒ 残留不回流、死件不清【已复修】；144-E 「优先使用中间产物」抵扣只挂在开关 ON，默认档仍可能因网络遗留过渡件多开【已复修】；144-F 结束边沿单次观测即触发【主路径已随 B 复修】；144-G 传送带式产线的在制件计数缺口；144-H 在制件数 64 上限的数学边界；144-I `stationStuckOn` 在「料还没到工位」时也计时（缺料 3 秒后粘 10 秒）；144-J step-extra 目标量跨类别相加可多备一份；144-K 流体侧缺「按工位」语义（`machineHeldFluid` 全链求和 / `transferFluid` 无工位断言）；144-L 内部存储满时 pull 可能「网络→缓存池」空转；144-M 四处余量回写未检查返回值；144-N FACE 模式已知缺闸门；144-O 死判据 / 键粒度隐患；144-S 挂起任务的 `extracting` 仍算预留【已复修】。
+- **验证**：独立 javac **`LEAD_COMPILE_OK sources=528`**；新增 `tools/selfcheck_round144_chain_audit.py`（**25 断言 / 0 失败 / `ALL_PASS`**，含「取消后 remaining 归零 vs 旧口径继续放行」模型反例、访问顺序 vs 插入顺序淘汰反例、7 个过滤点锚点与负锚点）；第 143 轮自检 47 断言 / 0 失败；全量自检 **212 脚本 / 0 失败**。
+- **边界**：本轮未实机复现（结论 = RS 源码 + 调用链 + 模型 + 反例自证）；**未 bump 版本号 / 未构建 jar / 未部署**；144-A/B/E/F 属设计层问题，需产品拍板后才动默认行为。下次实机验收：取消订单后应不再有 `pull` / `push` / `insert_network`；长会话跑 500+ 任务后 `capacity ... delivered=` 不应再跳回 0。
+
+### 修复（第 144 轮复修：144-A / 144-B / 144-E / 144-S —— 用户拍板「按照最优方案修复」）
+
+用户原话（2026-12-12 00:43）：「肯定啊，按照最优方案修复」。落地记录 = `docs/ROUND144_CHAIN_AUDIT.md` §六。
+
+- **144-A（父订单 / 子样板，结构性修复）：序列装配件被上层配方当原料时，BUS 模式整条产线不开工。** RS 的 CraftingTree 会把本模组 EXTERNAL 样板选为非 root **子样板**并派发每轮输入，但旧 `hasGoalTask()` 只看任务**根产物** ⇒ 判成无单 ⇒ 备料 / 推料整条短路。修法：新增 `support/AssemblyPatternIndex`（样板库登记 `Pattern#id() → 配方 id`，键必须是 RS 任务里的随机 UUID 而非 `getId(stack)`）+ `RsccExternalTaskPatternAccessor#rscc$plannedIterations()`（`@Accessor("originalIterationsToSendToSink")`，已 `javap` 复核）+ `RsccTaskDeliveredMixin` 对**所有已登记外部样板**（root 或子样板）发布 `publishPatternProgress`（访问顺序 + 512 软上限 + 收尾清键）+ 执行仓 `hasChildPatternOrder` / `childOrderRemainingForRecipe`，并把 `hasGoalTask` / `orderedRecipes` / `remainingOrderUnitsFor` / `computeRemainingOrderUnits` 在旧口径读不到时改用「计划 − 已收」。`-1` = 没有样板数据 ⇒ 逐字退回旧口径；未登记样板（RS 原生自动合成器）不参与，故不会误开工。
+- **144-B（结束边沿被「相关但非本订单」的供料任务挡住，导致残留不回流 / 死件不清）。** `idleNow` 从 `(!gate || !relevant)` 改为 `taskTableReadable && (!gate || !goal) && !frozen`；结束边沿改为 `!frozen && gate && busGoalTaskGate && !goal`（任务表里还有别的任务、但没有本产线订单 = 最可信的「取消本条任务」证据，当 tick 回流）；「网络整体空闲」统一交给既有 `BUS_GATE_END_CONFIRM` 连续确认分支；新增 `isTaskTableReadable()` —— 网络 / 自动合成组件读不到时**一律不算空闲**，同时修掉 144-F 的「网络图重建闪一下 ⇒ 误回流」主路径。
+- **144-E（复用抵扣只在开关 ON 生效，默认档仍可能多开）。** 删除 `reuseCreditFor` 里「开关关闭 ⇒ return 0」的短路：网络里「可推进的遗留过渡件」在默认档同样会被中间产物类别拉来加工、同样占在制件数，必须进入名额账本。复用开关保留其真实语义（无订单时是否允许把遗留中间产物拉进产线）；卡死阀不变。
+- **144-S（挂起任务的 `extracting` 永久占住别人的预留）。** `SequenceMaterialGuard.pendingExtraction` 在汇总 `extracting` 前跳过 `AssemblyWatchdog.isSuspended(taskId)` 的任务：挂起 = 不再 step ⇒ 它的预留是过期读数；旧实现会让重复订单第二单的挂起永久锁住第一单要用的料。
+- **验证**：独立 javac **`LEAD_COMPILE_OK sources=529`**；第 144 轮自检扩充为 **57 断言 / 0 失败 / `ALL_PASS`**（A/B/E/S 正负锚点 + 顺序 + 4 组模型反例）；第 143 轮自检按新口径同步为 **48 断言 / 0 失败**；全量自检 **212 脚本 / 0 失败**（`build/round144_fix_selfchecks3.log`）。构建 `BUILD SUCCESSFUL in 7m 30s`，`rs_create_compat-1.2.1.jar` = **2,975,332 B** / sha256 `56344f52…b032` / `build_info` = `modVersion=1.2.1 sources=529 dirty=true`；部署到 SFTP 服务端 `/mods` 与客户端 `/client_files/mods`（旧 1.2.0 改名 `.disabled`，远端回读 sha256 与本地一致）；专服真启动 **PASS**（`[rscc-build] version=1.2.1 … sources=529` + `Done`，无 Mixin 致命标记）、客户端真启动 **PASS**（`CLIENT_BOOT_VERDICT=PASS` + `Sound engine started`）。
+- **边界**：子样板订单的监控进度列仍只读 root 样板（展示层）；goal 在「任务表非空、本产线任务恰好被瞬时移出再放回」的那一帧仍可能翻转（最坏 = 残留回流一次，物品不丢）；未实机复现（证据 = RS 2.0.9 源码 + 调用链 + 模型 + 反例自证）；144-F 的剩余边 / 144-G～144-O 等未列项本轮不动。
+
+### 修复（第 143 轮：「优先使用中间产物」真正生效 + 重复订单常开取证）
+
+用户原话（2026-12-11 23:40）：「我上周测试了一下这个序列装配的这个合成，发现它还是存在问题……得确保它是完全正常运作的。你再看一下现在是不是有什么逻辑错误。」现场补充：「我开了**优先使用中间产物**，然后它一直在那里发送产物……**但是已经合成到了目标数量还是不停下**。」落地记录 = `docs/ROUND143_LANDING.md`。
+
+- **日志取证（先回答「服务器有没有日志」）**：远程服务器 `/logs`（2026-12-02～12-11 全部归档 + 当前 `latest.log` + `debug-1..5`）与本地客户端日志里，mod 的 **WARN/ERROR 均为 0**；`devLogs` 默认关（`[rscc] … devLogs=off`）⇒ 序列装配 trace 一行未留，**不是「没问题」而是「没记录」**。唯一能直接解释现象的证据是 RS 自己的 DEBUG 行：2026-12-05 23:35:58.595 / .780 出现**两条完全相同的 `5x create:precision_mechanism` 任务**（间隔 185 ms，均为玩家 actor）—— 第一笔交付满后第二笔仍是活跃订单，产线自然会继续跑。
+- **错误 A：`/rs_create_compat reuse on`（优先使用中间产物）此前形同虚设**。全工程唯一的功能性读取在 `fillInternalForBus` 内，却排在 `categoryOwned(info)` 之后（该判据对中间产物类别已要求「配方有活跃订单」），而紧随的 `categoryRecipeOrdered(info)` 对中间产物恒为 true ⇒ 开关开 / 关行为逐字相同。
+- **错误 B（真正造成超额生产）：网络里遗留的过渡件没有算进「在制件」**。在制件口径 ③ 只统计本模组的**共享缓存池**，玩家存在普通磁盘里的本配方过渡件完全不计入；备料侧却照样把它们拉去加工 ⇒ 在它们之外又从起步原料开满 R 件 ⇒ 最终产量 = R + 复用件数，且只要网络里还有遗留件就一直在动。
+- **修法**：`startCapacityForRecipe` 在 `capacity = allowed - inFlight;` 之后新增 `reuseCreditUsed = reuseCreditFor(recipeId, allowed, inFlight); capacity -= reuseCreditUsed;` —— 抵扣量 = min(网络里「可推进」的本配方过渡件数, R)，**开关关闭时恒为 0（默认档逐字不变）**；新增 `reusableNetworkTransitionalUnits`（物品 / 件自己的进度组件配方 id / 下一步归某台在线执行舱 三道判据，扣掉缓存池已计部分）、`reuseCreditFor`（**粘性下限**：件被拉去加工导致网络存量掉到 0 时抵扣不许跟着掉，R 变化才重置；+ **卡死阀**：连续 600 tick 无交付进展 / 在制件 ⇒ 撤销抵扣 + 静音 1200 tick + 常开 `[rscc-reuse]` WARN）、`warnDuplicateOrderTasks`（同一「资源 + 数量」≥2 条任务时每会话告警一次 `[rscc-order]`，常开）。
+- **验证**：独立 javac **`LEAD_COMPILE_OK sources=528`**；新增 `tools/selfcheck_round143_reuse_budget_and_duplicate_order.py`（**47 断言 / 47 条反例扫描 / 0 失败 / `ALL_PASS`**，含「无抵扣会多开 stock 件」「两笔重复任务总产量 10 vs 单笔 5 即停」反例自证）；第 134 轮口径自检 61 断言全绿；第 70 轮策略读取点契约 1f2 上界 8 → 9（新增的一处 = 本轮名额抵扣，其余断言未动）；**全量自检 211 脚本 / 0 失败**（`build/round143_selfcheck_stdout.log`）。
+- **未做 / 没实机验证**：本轮未跑真实订单（证据 = 远程日志取证 + 源码审计 + 编译 + 自检 + 模型）；**未 bump 版本号 / 未构建 jar / 未部署**；重复订单只告警、**不自动去重**（去重等于替玩家决定「哪一笔不算」，需拍板）；用户勾选的「原料被吞 / 卡件 / 置物台残留」「订单卡住」两项没有新增证据，未改对应路径。下次验收先 `/rs_create_compat devlogs on`，下单只点一次，观察是否出现 `[rscc-order]`（= 重复任务）与 `[rscc-reuse]`（= 抵扣卡死阀触发）。
+
 ## [1.2.0] - 2026-11-21
 
 > `1.2.0` 正式版与 `1.2.0-beta.43`（第 142 轮）是**同一份源码**，差异只有版本号：自 `1.2.0-beta.43` 之后没有新的代码改动。因此下面全部条目即为 `1.2.0` 的完整变更记录；玩家从最后一个测试版升级时**无需做任何事**。
