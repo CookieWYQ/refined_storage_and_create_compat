@@ -162,7 +162,7 @@ EXPECTED_EDGES = {
     "combustion_generator": ("root", ENTRY,
                              "配方只有 RS 石英铁 / 机器外壳 / 铜块 / 漏斗 / 高炉，本模组里没有它的前置"),
     "lightweight_composite_armor": ("root", ENTRY,
-                                    "配方只有 Create 铁板与蜜脾，本模组里没有它的前置"),
+                                    "配方只有 Create 铁板与黏液球，本模组里没有它的前置"),
     # 反向配方依赖：父机器（范围充电器）的配方里真的用到这个子项（FE 能量立方 = 储能部件）
     "fe_energy_cube": ("range_charger", COMPONENT,
                        "范围充电器的配方里直接用到 FE 能量立方（中心储能部件）"),

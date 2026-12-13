@@ -2,15 +2,15 @@
   "type": "minecraft:crafting_shaped",
   "pattern": [
     "III",
-    "IHI",
+    "ISI",
     "III"
   ],
   "key": {
     "I": {
       "item": "create:iron_sheet"
     },
-    "H": {
-      "item": "minecraft:honeycomb"
+    "S": {
+      "item": "minecraft:slime_ball"
     }
   },
   "result": {

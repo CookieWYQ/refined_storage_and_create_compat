@@ -160,7 +160,7 @@
   "block.rs_create_compat.intermediate_cache": "中间产物缓存仓",
   "block.rs_create_compat.intermediate_cache.help": "接入网络后，27 格盘位成为全网执行舱共用的中间产物缓存。",
   "block.rs_create_compat.lightweight_composite_armor": "轻质复合装甲块",
-  "block.rs_create_compat.lightweight_composite_armor.help": "航空学建材：质量只有石头的 1/8（撞上地形 / 别的飞行器不会碎裂），硬度与黑曜石同级（需铁镐）。合成：8 张铁板 + 1 个蜜脾 → 4 块。",
+  "block.rs_create_compat.lightweight_composite_armor.help": "航空学建材：质量只有石头的 1/8（撞上地形 / 别的飞行器不会碎裂），硬度与黑曜石同级（需铁镐）。合成：8 张铁板 + 1 个黏液球 → 4 块。",
   "block.rs_create_compat.network_resource_receiver": "网络资源接收器",
   "block.rs_create_compat.network_resource_receiver.help": "接入网络并命名后可用；把缓存输出到朝向的容器。",
   "block.rs_create_compat.network_resource_requester": "网络资源请求器",

@@ -51,18 +51,19 @@ Sable 会把带回调的方块从实体碰撞里摘出去（当角点），飞�
 ```json
 {
   "type": "minecraft:crafting_shaped",
-  "pattern": ["III", "IHI", "III"],
+  "pattern": ["III", "ISI", "III"],
   "key": {
     "I": { "item": "create:iron_sheet" },
-    "H": { "item": "minecraft:honeycomb" }
+    "S": { "item": "minecraft:slime_ball" }
   },
   "result": { "id": "rs_create_compat:lightweight_composite_armor", "count": 4 }
 }
 ```
 
-- 8 张 Create **铁板**（动力冲压机压铁锭）+ 1 个**蜜脾**（蜂窝夹层芯材）→ 4 块；
+- 8 张 Create **铁板**（动力冲压机压铁锭）+ 1 个**黏液球**（弹性缓冲芯材）→ 4 块；
 - 折合 2 个铁锭 / 块，比铁块（9 锭）便宜，适合大面积铺机体外壳；
-- 蜜脾对应「蜂窝夹层」的轻质结构语义，也和贴图的深色复合芯材呼应。
+- 第 149 轮按用户要求把芯材从**蜜脾**换成**黏液球**（蜜脾不易量产）；黏液球的「弹性」
+  也正好对应「撞不碎」的缓冲芯语义。
 
 ## 三、数据包文件
 

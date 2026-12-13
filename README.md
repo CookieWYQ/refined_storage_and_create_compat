@@ -273,7 +273,7 @@
 | 范围充电器 | `range_charger` | 接入 RS 网络、FE，为范围内方块与掉落物充电，并为玩家身上（含 Curios 饰品槽）的物品充电 |
 | 分隔框架 / 无限分隔框架 | `separation_frame` / `infinite_separation_frame` | 右键套住线缆、流体管道、RS 输入总线、RS 输出总线与 RS 外部存储总线，把连接冻结在套上那一刻；潜行右键取下。普通版一进一出，无限版不消耗也不回收 |
 | 伪装框架 | `camouflage_frame` | 右键给线缆、管道、RS 输入总线、RS 输出总线与 RS 外部存储总线裹上外壳；同种方块右键转向；潜行右键取下 |
-| 轻质复合装甲块 | `lightweight_composite_armor` | Create 航空学建材：质量只有石头的 1/8（Sable `#sable:super_light` = 0.25），且不在易碎表里——撞上地形 / 别的飞行器不会碎、也不会让飞行器穿过去；硬度 5.0 / 抗炸 1200，需铁镐。8 张铁板 + 1 个蜜脾 → 4 块 |
+| 轻质复合装甲块 | `lightweight_composite_armor` | Create 航空学建材：质量只有石头的 1/8（Sable `#sable:super_light` = 0.25），且不在易碎表里——撞上地形 / 别的飞行器不会碎、也不会让飞行器穿过去；硬度 5.0 / 抗炸 1200，需铁镐。8 张铁板 + 1 个黏液球 → 4 块 |
 
 ### 物品
 

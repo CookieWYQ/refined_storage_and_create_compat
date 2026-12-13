@@ -306,7 +306,7 @@ ADVANCEMENTS = [
         "Perfect Disguise", "Craft a Camouflage Frame",
         items=["camouflage_frame"], theme="线缆与框架"),
     adv("lightweight_composite_armor", "root", ENTRY,
-        "配方只有 Create 铁板与蜜脾，本模组里没有它的前置",
+        "配方只有 Create 铁板与黏液球，本模组里没有它的前置",
         "lightweight_composite_armor", "task", "轻装上阵", "造出轻质复合装甲块",
         "Light as a Feather", "Craft Lightweight Composite Armor",
         items=["lightweight_composite_armor"], theme="航空建材"),

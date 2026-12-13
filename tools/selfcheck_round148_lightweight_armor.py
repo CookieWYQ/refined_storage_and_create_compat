@@ -15,7 +15,8 @@ B. 「轻」：数据包 `data/sable/tags/block/super_light.json` 把它登记�
 C. 「撞不碎」：**不**实现 `BlockWithSubLevelCollisionCallback`、**不**进 `#sable:fragile`。
    Sable 只给 fragile 方块挂 `FragileBlockCallback`（撞击 4 m/s 以上才碎）；本方块是实体碰撞体，
    撞上去不会碎、飞行器也不会穿过去。
-D. 合成表：3×3「铁板包蜜脾」→ 4 块（铁板 = Create 动力冲压机压制铁锭，蜜脾 = 蜂窝夹层芯材）。
+D. 合成表：3×3「铁板包黏液球」→ 4 块（铁板 = Create 动力冲压机压制铁锭，黏液球 = 弹性缓冲芯材；
+   第 149 轮按用户要求由蜜脾改为黏液球，蜜脾不易量产）。
 E. 资源完整性：blockstate / 方块模型 / 物品模型 / 战利品表 / 贴图 / 双语 lang。
 F. 反例自证：把方块做成 fragile / 带碰撞回调 / Java 里写死质量，都必须判负。
 """
@@ -117,10 +118,10 @@ check("D1 合成表存在", os.path.exists(recipe_path), recipe_path)
 if os.path.exists(recipe_path):
     recipe = read_json(recipe_path)
     check("D2 crafting_shaped", recipe.get("type") == "minecraft:crafting_shaped", "类型不对")
-    check("D3 3×3 铁板包蜜脾",
-          recipe.get("pattern") == ["III", "IHI", "III"]
+    check("D3 3×3 铁板包黏液球",
+          recipe.get("pattern") == ["III", "ISI", "III"]
           and recipe.get("key", {}).get("I", {}).get("item") == "create:iron_sheet"
-          and recipe.get("key", {}).get("H", {}).get("item") == "minecraft:honeycomb",
+          and recipe.get("key", {}).get("S", {}).get("item") == "minecraft:slime_ball",
           "图案 / 材料不对：%r" % (recipe.get("pattern"),))
     check("D4 产出 4 个本方块",
           recipe.get("result", {}).get("id") == "%s:%s" % (MODID, BLOCK_ID)
