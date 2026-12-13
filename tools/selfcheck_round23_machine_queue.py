@@ -88,8 +88,16 @@ check("锚点⑥: 「还有活可干」四路判据齐全（仓内已压件 / �
       and "registeredUnitsForRecipe(level, recipeId, inFlightMarkerItems(recipeId)) > 0L" in chamber
       and "pooledTransitionalUnits(level, recipeId)[1] > 0L" in chamber
       and "return startCapacityForRecipe(recipeId) > 0L && isOwnedStep(recipeId, 0);" in chamber)
-has(chamber, "return contenders < 2 ? null : winner;",
+has(chamber, "if (contenders < 2) {",
     "锚点⑦: 候选不足 2 条 ⇒ 不排队（单配方仓 / 只有一条配方有单时行为逐字不变）")
+has(chamber, "final long share = machineFairShare(contenders);",
+    "锚点⑦b【2026-12-13 公平份额】共机多条有单时，赢家只在「自己那一份」之内独占机器")
+has(chamber, "inFlightUnitsForRecipe(winner) >= share",
+    "锚点⑦c【2026-12-13】赢家占满自己那份 ⇒ 返回 null 把机器释放给落选配方（不再一条订单硬占到底）")
+has(chamber, "fairShareForLog = machineFairShare(orderedContenderCount());",
+    "锚点⑦d【2026-12-13】开件名额也吃同一个公平份额（否则释放了机器、名额仍按 R 开满）")
+has(chamber, "capacity = Math.min(capacity, Math.max(0L, fairShareForLog - inFlight));",
+    "锚点⑦e【2026-12-13】份额夹子只收紧名额、绝不放松：capacity = min(R − I, share − I)")
 has(chamber, "final long start = orderStartTimeFor(recipeId);",
     "锚点⑧: 先后取「下单时刻」（orderStartTimeFor）")
 has(chamber, "private long[] pooledTransitionalUnits(final Level level, final String recipeId) {",
@@ -317,6 +325,66 @@ check("推演⑦ 「下单时刻读不到」（-1）的那条配方不会当赢�
       "读不到就绝不独占机器（源码里同时把 -1 映射成「最晚」）",
       reserved([(TRACK, 1000), (STURDY, -1)]) == TRACK
       and reserved([(TRACK, -1), (STURDY, 1000)]) == STURDY)
+
+# ==================== 4b. 等价模型：公平份额（2026-12-13 用户现场） ====================
+section("4b) 等价模型：共用机器公平份额 —— 先来的大订单不许把后来的订单饿死")
+
+
+def fair_share(machines, contenders):
+    """复刻 machineFairShare：候选 < 2 / 台数 <= 1 ⇒ None（= Long.MAX_VALUE，不设限）；否则 ceil(台数/候选)。"""
+    if contenders < 2 or machines <= 1:
+        return None
+    return max(1, -(-machines // contenders))
+
+
+def reserved_fair(contenders, machines, winner, inflight):
+    """复刻 2026-12-13 之后的 computeMachineReservedRecipe 尾巴：赢家占满份额 ⇒ 让位（None）。"""
+    base = reserved(contenders)
+    if base is None or winner is None:
+        return base
+    share = fair_share(machines, len([c for c in contenders if c[1] is not None]))
+    if share is not None and inflight >= share:
+        return None
+    return base
+
+
+def capacity_fair(remaining, inflight, machines, contenders):
+    """复刻 startCapacityForRecipe 的份额夹子：capacity = min(max(0, R - I), max(0, share - I))。"""
+    cap = start_capacity(remaining, True, None, inflight)
+    share = fair_share(machines, contenders)
+    if share is not None:
+        cap = min(cap, max(0, share - inflight))
+    return cap
+
+
+print("  反例表（10 台机器、见现场那两条订单；份额 = ceil(10/2) = 5）")
+print("  %-58s %-10s %-10s %s" % ("情形", "释放机器后", "份额", "名额(陀螺仪)"))
+FAIR_CASES = [
+    # (说明, 赢家在制, 期望是否让位, 期望份额, 落选方 R, 落选方在制, 期望落选方名额)
+    ("精密构件 10 件在制（改前：独占 10 台，陀螺仪 80 秒 0 件）", 10, True, 5, 10, 0, 5),
+    ("精密构件 5 件在制（正好占满自己那份）", 5, True, 5, 6, 0, 5),
+    ("精密构件 4 件在制（还没占满，继续用它自己那份）", 4, False, 5, 10, 0, 5),
+    ("双订单都在制 5 件 ⇒ 双方都不再开新件（各做各的那份）", 5, True, 5, 10, 5, 0),
+]
+for label, win_in, expect_yield, share, loser_r, loser_in, expect_cap in FAIR_CASES:
+    got = reserved_fair([(TRACK, 1000), (STURDY, 2000)], 10, TRACK, win_in)
+    cap = capacity_fair(loser_r, loser_in, 10, 2)
+    print("  %-58s %-10s %-10s %s" % (label, got is None, share, cap))
+    check("推演⑫ %s" % label, (got is None) == expect_yield
+          and fair_share(10, 2) == share and cap == expect_cap,
+          "yield=%s share=%s cap=%s" % (got is None, share, cap))
+
+check("推演⑬ 份额只收紧、绝不放松：任意 (台数, 候选, R, I) 下新名额 ≤ 旧名额，且 ≥ 0",
+      all(capacity_fair(r, i, m, c) <= max(0, r - i) and capacity_fair(r, i, m, c) >= 0
+          for m in (1, 2, 3, 4, 5, 10, 16) for c in (1, 2, 3, 4)
+          for r in (0, 1, 5, 10, 20) for i in (0, 1, 5, 10, 20)))
+check("推演⑭ 只有一条配方有单 / 只有一台机器 / 判不出来 ⇒ 不设限（改动前行为逐字不变，绝不因量不准掐产能）",
+      fair_share(10, 1) is None and fair_share(1, 5) is None and fair_share(0, 5) is None
+      and reserved_fair([(TRACK, 1000)], 10, TRACK, 99) is None
+      and capacity_fair(10, 0, 1, 1) == 10)
+check("推演⑮ 三条配方共 10 台 ⇒ 份额 4：赢家到 4 件就释放，第二、三条订单不至于永远排在门外",
+      fair_share(10, 3) == 4 and reserved_fair([(TRACK, 1), (STURDY, 2), ("create:x", 3)], 10, TRACK, 4) is None
+      and reserved_fair([(TRACK, 1), (STURDY, 2), ("create:x", 3)], 10, TRACK, 3) == TRACK)
 
 print()
 print("  反例表（类别 × 赢家 → 这一轮推不推）")

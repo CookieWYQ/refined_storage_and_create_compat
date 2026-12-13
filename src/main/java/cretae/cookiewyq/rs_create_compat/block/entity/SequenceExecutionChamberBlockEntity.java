@@ -702,6 +702,17 @@ public class SequenceExecutionChamberBlockEntity
     private String machineTurnRecipe;
 
     /**
+     * 「此刻本仓有<b>几条配方真的挂着活跃订单</b>」探针的每 tick 缓存 —— 只用一件事：
+     * 共用机器时的<b>公平份额</b>分母（{@link #machineFairShare(int)}）。
+     *
+     * <p>为什么必须缓存：{@link #startCapacityForRecipe(String)} 在一个 tick 内会按配方被问到好几次，
+     * 而分母要遍历任务表 + 逐配方读剩余量，与 {@link #machineTurnProbeTick} 同一手法，
+     * 每 tick 至多真算一次（只读，绝不搬运 / 销毁任何资源）。</p>
+     */
+    private long contenderProbeTick = Long.MIN_VALUE;
+    private int contenderProbeCount;
+
+    /**
      * 「某条配方的下单时刻」探针的每 tick 缓存（{@link #orderStartTimeFor(String)}；值 = 毫秒，
      * {@code -1} = 判不出来）。同一 tick 内每条候选配方各问一次，因此按配方缓存即可。
      */
@@ -8119,7 +8130,80 @@ public class SequenceExecutionChamberBlockEntity
                 winnerStart = key;
             }
         }
-        return contenders < 2 ? null : winner;
+        if (contenders < 2) {
+            return null;
+        }
+        // <b>2026-12-13「公平份额」：赢家占满自己那份之后就释放机器</b>（用户现场：一条 10 件的精密构件
+        // 订单一次把 10 个工位全开满，随后新下的陀螺仪订单 80 秒里 66 次被 machine_reserved_by 挡回来，
+        // 一件都开不出来）。释放之后赢家的开件名额恒为 0（{@link #startCapacityForRecipe} 的份额夹子），
+        // 因此它不会再来抢；空出来的工位由落选配方按自己的份额接手。
+        // 只有一条配方有单（contenders &lt; 2）时行为逐字不变：return null。
+        final long share = machineFairShare(contenders);
+        if (winner != null && share != Long.MAX_VALUE && inFlightUnitsForRecipe(winner) >= share) {
+            return null;
+        }
+        return winner;
+    }
+
+    /**
+     * <b>只读</b>：共用同一排机器时，每条有单配方最多能同时占几件在制 —— <b>公平份额</b>。
+     *
+     * <pre>
+     *   份额 = ceil(工位数 / 此刻有活跃订单的配方数)      （至少 1 件）
+     * </pre>
+     *
+     * <p>「工位数」取本仓唯一真源 {@link #supplyStations(Level)}（置物台 + 对着它的机械手算一台，
+     * 与「按台数发」同口径，见 {@link #machineSupplyBatch()}）。</p>
+     *
+     * <p><b>为什么需要它</b>：名额公式是「这条配方还差几件 − 已在制件数」，它只按配方算、
+     * <b>看不见别的配方</b>。于是先来的大订单（R=10）一次就能开满全部 10 个工位，
+     * 后来的订单在制件恒为 0、名额恒为 10，却一件都开不出来 —— 日志里就是成片的
+     * {@code skip ... reason=machine_reserved_by=<别的配方>}。份额把「同时在制 ≤ 订单还差几件」
+     * 再收紧一层成「≤ 自己那一份」，两条订单就能<b>同时</b>推进，而不是先来的一条独占到底。</p>
+     *
+     * <p><b>判不出来 / 只有一条配方 / 只有一台机器 ⇒ {@link Long#MAX_VALUE}（不设限）</b>：
+     * 不确定时一律退回改动前的行为，绝不因为数不清台数就把产能掐死。
+     * 只读，绝不搬运 / 销毁任何资源。</p>
+     */
+    private long machineFairShare(final int contenders) {
+        if (contenders < 2) {
+            return Long.MAX_VALUE;
+        }
+        final Level level = getLevel();
+        if (level == null || level.isClientSide()) {
+            return Long.MAX_VALUE;
+        }
+        final int machines = supplyStations(level).size();
+        if (machines <= 1) {
+            return Long.MAX_VALUE; // 一台机器本来就没法分：保持「谁先站」的既有行为
+        }
+        return Math.max(1L, (machines + contenders - 1L) / contenders);
+    }
+
+    /**
+     * <b>只读</b>：此刻本仓<b>有几条配方真的挂着活跃订单</b>（{@link #machineFairShare(int)} 的分母）。
+     *
+     * <p>口径与排队闸门同源：{@code remainingOrderUnitsFor(recipeId) > 0}（{@code &gt; 0} 才是「还差几件」，
+     * 其余三种取值见 {@link #startCapacityForRecipe} 的 javadoc ①）。没有单 / 判不出来的配方不计入 ——
+     * 它们不占份额，绝不因为别的配方在读不出来就把份额压小。</p>
+     */
+    private int orderedContenderCount() {
+        final Level level = getLevel();
+        if (level == null || level.isClientSide()) {
+            return 1;
+        }
+        final long now = level.getGameTime();
+        if (now != contenderProbeTick) {
+            contenderProbeTick = now;
+            int count = 0;
+            for (final String recipeId : ownedSteps().keySet()) {
+                if (recipeId != null && !recipeId.isEmpty() && remainingOrderUnitsFor(recipeId) > 0L) {
+                    count++;
+                }
+            }
+            contenderProbeCount = count;
+        }
+        return contenderProbeCount;
     }
 
     /**
@@ -8753,6 +8837,7 @@ public class SequenceExecutionChamberBlockEntity
         final long inFlight = inFlightUnitsForRecipe(recipeId);
         long budgetForLog = -1L; // 只给诊断用：这条配方的「开件预算」（判不出来 = -1）
         long reuseCreditUsed = 0L; // 只给诊断用：「优先使用中间产物」抵扣掉的名额（第 143 轮）
+        long fairShareForLog = Long.MAX_VALUE; // 只给诊断用：共用机器下的公平份额（不设限 = MAX）
         long capacity; // 非 final：第 143 轮「优先使用中间产物」会在 else 分支之后再扣一次复用抵扣
         // <b>2026-10-06 修正（`<= 0` → `< 0`，本轮「多开新件」的第二处成因）</b>：
         // {@code remaining} 现在有四种取值，语义各不相同，绝不能再混为一谈：
@@ -8782,6 +8867,14 @@ public class SequenceExecutionChamberBlockEntity
             // 2026-11-08 新口径：必得 / 非必得同一个公式 —— allowed = R（严格），容量 = R − 跨舱在制件数；
             // p 只进诊断行、不参与判定（2026-11-08 起旧的「按期望轮次预开名额」写法已删除，见上方 javadoc ②）。
             capacity = allowed - inFlight;
+            // <b>2026-12-13：共用机器公平份额夹子</b>（现场：一条 10 件的精密构件订单把 10 个工位一次开满，
+            // 新下的陀螺仪订单 80 秒一件都没开出来，日志 66 次 machine_reserved_by）。
+            // 多条配方同时有单时，任何一条配方的同时在制件数不得超过「工位数 / 有单配方数」向上取整；
+            // 只有一条有单 / 判不出来 ⇒ machineFairShare 返回 MAX，这里逐字不变（只收紧、绝不放松）。
+            fairShareForLog = machineFairShare(orderedContenderCount());
+            if (fairShareForLog != Long.MAX_VALUE) {
+                capacity = Math.min(capacity, Math.max(0L, fairShareForLog - inFlight));
+            }
             // <b>第 143 轮（2026-12-11）：「优先使用中间产物」真正生效的位置</b>。
             // 在制件口径 ③（{@link #inFlightBreakdownForRecipe} 的 pool）<b>只统计本模组的共享缓存池</b>
             // （{@code RsccSharedCache}），普通磁盘 / 存储方块里遗留的本配方过渡件<b>完全不在其中</b>。
@@ -8818,6 +8911,7 @@ public class SequenceExecutionChamberBlockEntity
                     + " inflight=" + inFlight + "(reg=" + parts[0] + ",store=" + parts[1]
                     + ",pool=" + parts[2] + ",settled=" + parts[3] + ")"
                     + " allowed=" + budgetForLog + " cap=" + result + " reuse=" + reuseCreditUsed
+                    + " share=" + (fairShareForLog == Long.MAX_VALUE ? "-" : Long.toString(fairShareForLog))
                     + " p=" + pLog + (guaranteedResult(recipeId) ? " guaranteed" : ""));
         }
         startCapacityProbeCache.put(recipeId, result);
