@@ -2278,8 +2278,12 @@ public class SequenceExecutionChamberBlockEntity
         if (autocrafting == null) {
             return Set.of();
         }
-        // 本仓每条配方「有人下单时会被点到的那些物品」= 过渡件 + 产物（与 hasGoalTask 同一口径：
-        // 投入物 / 起步原料绝不算「有单」，否则定量保持器维持库存就会被当成订单）。
+        // 本仓每条配方「有人下单时会被点到的那些物品」= 过渡件 + 产物里非投入侧的那部分
+        // （与 hasGoalTask 同一口径：投入物 / 起步原料绝不算「有单」，否则定量保持器维持库存就会被当成订单）。
+        // <b>2026-12-19 根因修复</b>：旧实现直接用「过渡件 + 完整 resultPool」，把同时是本仓另一步投入物的
+        // 废料（cogwheel / shaft / large_cogwheel / golden_sheet …）也算进了目标集；而 {@link #taskTouches}
+        // 又扫描任务的全部 items（含正在处理的投入料），于是「只下单了陀螺仪」时，陀螺仪任务里的
+        // cogwheel / shaft 让精密构件也被判成「有单」⇒ 精密构件跟着开工。改用 {@link #orderGoalItems}。
         final Map<String, Set<Item>> byRecipe = new LinkedHashMap<>();
         for (final UnitData unit : unitsForExport()) {
             final String recipeId = unit.recipe();
@@ -2290,17 +2294,7 @@ public class SequenceExecutionChamberBlockEntity
             if (recipe == null) {
                 continue;
             }
-            final Set<Item> targets = byRecipe.computeIfAbsent(recipeId, key -> new LinkedHashSet<>());
-            final ItemStack transitional = recipe.getTransitionalItem();
-            if (!transitional.isEmpty()) {
-                targets.add(transitional.getItem());
-            }
-            for (final ProcessingOutput output : recipe.resultPool) {
-                final ItemStack stack = output.getStack();
-                if (!stack.isEmpty()) {
-                    targets.add(stack.getItem());
-                }
-            }
+            byRecipe.computeIfAbsent(recipeId, key -> new LinkedHashSet<>()).addAll(orderGoalItems(recipe));
         }
         // 注意：即使 byRecipe 为空（单元样板没记配方 id）也不能提前返回 ——
         // 第 144 轮 A 项的子样板判据走 ownedSteps() + AssemblyPatternIndex，与 byRecipe 无关。
@@ -2336,9 +2330,29 @@ public class SequenceExecutionChamberBlockEntity
         return ordered;
     }
 
-    /** 该任务的目标资源、或其正在处理的任一物品，是否落在给定集合里。 */
+    /**
+     * <b>2026-12-19 根因修复</b>：这个任务是不是「为给定目标集下的单」——<b>只看任务根目标</b>。
+     *
+     * <p>旧实现还会扫描 {@link TaskStatus#items()}（任务的输入料 / 在制件 / 库存 / 子样板物品），
+     * 于是「只下单了陀螺仪」时，陀螺仪任务正在处理的 cogwheel / shaft 恰好是精密构件 resultPool 里的
+     * 废料 ⇒ 精密构件也被判成「有单」⇒ 精密构件与陀螺仪同时开工，用户看到的就是
+     * 「我只下了陀螺仪，却给我做了一堆精密构件」（2026-12-13 / 12-19 两次现场都是这个指纹：
+     * 两条配方的 {@code capacity} 诊断行 remaining / delivered 逐刻完全相同）。</p>
+     *
+     * <p>与 {@link #hasGoalTask()} 严格同源：它也只认根目标 {@code status.info().resource()}。</p>
+     */
     private static boolean taskTouches(final TaskStatus status, final Set<Item> targets) {
-        if (status.info().resource() instanceof final ItemResource item && targets.contains(item.item())) {
+        return status.info().resource() instanceof final ItemResource item && targets.contains(item.item());
+    }
+
+    /**
+     * 「任务根目标 或其正在处理的任一物品」是否落在给定集合里。
+     * <p><b>只给排队先后判定用</b>（{@link #computeOrderStartTimeFor}）：父订单 / 子样板订单的根产物是上层
+     * 物品，必须靠 items 里的子样板产物才能认出「这笔单在等本产线」，否则子样板订单的排队起点会退化成
+     * 「最晚」。<b>不得用于「有没有单 / 还差几件」</b>——那会把输入料污染成订单（见 {@link #taskTouches}）。</p>
+     */
+    private static boolean taskMentions(final TaskStatus status, final Set<Item> targets) {
+        if (taskTouches(status, targets)) {
             return true;
         }
         for (final TaskStatus.Item item : status.items()) {
@@ -8385,7 +8399,8 @@ public class SequenceExecutionChamberBlockEntity
         if (autocrafting == null) {
             return -1L;
         }
-        final Set<Item> targets = recipeGoalItems(recipeId);
+        // 2026-12-19 根因修复：订单目标 = 过渡件 + 产物 − 投入侧（与 orderedRecipes 同一口径）。
+        final Set<Item> targets = orderGoalItems(recipeId);
         if (targets.isEmpty()) {
             return -1L;
         }
@@ -8394,7 +8409,9 @@ public class SequenceExecutionChamberBlockEntity
             if (AssemblyWatchdog.isSuspended(status.info().id().id())) {
                 continue; // 挂起 ≠ 在做（与 remainingOrderUnitsFor 同一口径）
             }
-            if (!taskTouches(status, targets)) {
+            // 排队先后用「根目标或 items」的宽口径（子样板订单根产物是上层物品）；
+            // 是否参与订单判定由 remainingOrderUnitsFor 的严格口径负责。
+            if (!taskMentions(status, targets)) {
                 continue;
             }
             final long start = status.info().startTime();
@@ -9671,7 +9688,9 @@ public class SequenceExecutionChamberBlockEntity
             // 此时门控必然也是关的（{@link #hasGoalTask()} 会返回 false，见 gateReason 的 no_active_task）。
             return NO_ORDER_READABLE;
         }
-        final Set<Item> targets = recipeGoalItems(recipeId);
+        // 2026-12-19 根因修复：只认「过渡件 + 产物里非投入侧的那部分」为订单目标；
+        // 同时是另一步投入物的废料（cogwheel / shaft / golden_sheet …）不算订单目标。
+        final Set<Item> targets = orderGoalItems(recipeId);
         if (targets.isEmpty()) {
             return -1L; // 配方都解析不出来：判不出来（调用方退保守分支）
         }
@@ -9715,12 +9734,16 @@ public class SequenceExecutionChamberBlockEntity
             // {@link #startCapacityForRecipe(String)} 分开处理：{@code < 0} 才走「不确定」的保守下限。
             best = Math.max(best, Math.max(0L, ordered - delivered));
         }
-        if (best < 0L && !hasGoalTask()) {
-            // 任务表读得到（上面已经确认过自动合成组件在读）、但本仓整条产线最后一条订单也已经消失
-            // —— 与 {@link #hasGoalTask()} 的 no_active_task / no_relevant_task 同一口径。
-            // <b>只有这一条路</b>才升级成「没有需求」：{@code hasGoalTask()} 在网络读不到 /
-            // 产物集合解析不出来时同样返回 false，因此这里再断言一次「网络与自动合成组件读得到」，
-            // 绝不把「判不出来」误判成「没需求」（那正是用户明确禁止的「判不出来就断供」）。
+        if (best < 0L) {
+            // <b>2026-12-19 根因修复（多配方仓的「别的配方有单」不再让本配方拿到 -1 的保守名额）</b>：
+            // 走到这里 = 任务表读得到（上面已确认自动合成组件在读）、本配方解析得出来、但<b>没有任何
+            // 活跃任务命中本配方</b>（根目标不在本配方目标集、样板级镜像也没有本配方进度）。
+            // 「本仓整条产线有没有单」是另一件事：别的配方有单时 {@link #hasGoalTask()} 为真，旧守卫
+            // 会把本配方留在 -1（判不出来）⇒ {@link #startCapacityForRecipe} 保守放 1 件
+            // ⇒ 只下单了陀螺仪时，精密构件仍会凭这 1 件名额拉金板、开工（甚至抢机器）。
+            // 本配方的需求与否只取决于「有没有任务命中本配方」：没有 ⇒ 读得到、但没有需求（-2）。
+            // 真正「判不出来」的情形（无网络 / 无自动合成组件 / 配方解析不出 / 目标集为空）已在上面
+            // 各分支提前返回 -1，不受这里影响；这里仍再断言一次网络与组件读得到，方向只严不宽。
             final Network networkForNoOrder = getNode().getNetworkOrNull();
             if (networkForNoOrder != null
                 && networkForNoOrder.getComponent(AutocraftingNetworkComponent.class) != null) {
@@ -9754,7 +9777,7 @@ public class SequenceExecutionChamberBlockEntity
         if (autocrafting == null) {
             return 0L;
         }
-        final Set<Item> targets = recipeGoalItems(recipeId);
+        final Set<Item> targets = orderGoalItems(recipeId);
         if (targets.isEmpty()) {
             return 0L;
         }
@@ -9783,8 +9806,53 @@ public class SequenceExecutionChamberBlockEntity
     }
 
     /**
+     * <b>2026-12-19 根因修复</b>：这条配方「有人下单时会被点到的那些物品」= 过渡件 + 结果池里全部非空产物
+     * <b>再剔掉投入侧</b>（{@link #inputCategoryItems()} ∪ {@link #startIngredients()}）。
+     *
+     * <p>为什么要剔：结果池里带着废料（{@code cogwheel} / {@code shaft} / {@code large_cogwheel} /
+     * {@code golden_sheet} / {@code andesite_alloy} …），其中不少同时是<b>本仓另一步的投入物</b>。
+     * 不剔的话，只要网络里有以这些物品为目标 / 在制品的任务（例如另一条配方的任务、或维持库存的补给任务），
+     * 本配方就会被判成「有单」——2026-12-13 与 12-19 两次现场里，用户只下单了陀螺仪，精密构件却始终
+     * 显示有剩余订单并跟着开工，原因正是 {@code cogwheel} / {@code shaft} 既在陀螺仪任务的在制列表里、
+     * 又是精密构件 resultPool 的废料。</p>
+     *
+     * <p>与 {@link #computeGoalItems} / {@link #conservativeGoalItems} 的投入侧剔除同一口径
+     * （它们都把 {@code inputCategoryItems() ∪ startIngredients()} 从目标集合里删掉），不新增第二套定义。</p>
+     */
+    private Set<Item> orderGoalItems(final SequencedAssemblyRecipe recipe) {
+        final Set<Item> targets = new LinkedHashSet<>();
+        final ItemStack transitional = recipe.getTransitionalItem();
+        if (!transitional.isEmpty()) {
+            targets.add(transitional.getItem());
+        }
+        for (final ProcessingOutput output : recipe.resultPool) {
+            final ItemStack stack = output.getStack();
+            if (!stack.isEmpty()) {
+                targets.add(stack.getItem());
+            }
+        }
+        final Set<Item> inputSide = new LinkedHashSet<>(inputCategoryItems());
+        inputSide.addAll(startIngredients());
+        targets.removeAll(inputSide);
+        return targets;
+    }
+
+    /** {@link #orderGoalItems(SequencedAssemblyRecipe)} 的按配方 id 入口（解析不出 ⇒ 空集）。 */
+    private Set<Item> orderGoalItems(final String recipeId) {
+        final Level level = getLevel();
+        if (level == null || level.isClientSide() || recipeId == null || recipeId.isEmpty()) {
+            return Set.of();
+        }
+        final SequencedAssemblyRecipe recipe = assemblyById(level, recipeId);
+        return recipe == null ? Set.of() : orderGoalItems(recipe);
+    }
+
+    /**
      * 只读：这条配方「有人下单时会被点到的那些物品」= 过渡件 + 结果池里全部非空产物
-     * （与 {@link #orderedRecipes()} 里按配方分的那份目标集合同一口径：投入物 / 起步原料绝不算「有单」）。
+     * <b>含投入侧</b>（不做剔除）：<b>仅供 {@link #settledResultItems(String)} 统计「成品在工位上已做完
+     * 但还没被认领」的在制件</b>使用；「算不算有单」一律用 {@link #orderGoalItems}。
+     * <p>为什么统计成品件不能剔投入侧：结果池里的 cogwheel / shaft / brass_nugget 等废料在工位上做完后
+     * 同样会停留到被认领，若按投入侧剔掉就会漏数「未交付成品件」（④），让名额虚高。</p>
      */
     private Set<Item> recipeGoalItems(final String recipeId) {
         final Level level = getLevel();

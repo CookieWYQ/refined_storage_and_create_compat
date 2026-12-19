@@ -6,6 +6,46 @@
 > 说明：`1.0.0` 是**首个正式版本**。仓库中可见的 `0.0.1-SNAPSHOT` 是开发期版本号，
 > 开发期的改动**未按版本切分**，因此本文件不臆造更早的版本号与日期，全部归入 `1.0.0`。
 
+## [1.2.7] - 2026-12-19
+
+### 修复（序列装配：只下单陀螺仪，却产出了精密构件）
+
+- **根因**：旧口径把「一条自动合成任务的产物清单（`status.items()`）」当成订单证据 ——
+  执行仓拉订单时扫描整单的 `items()`（其中含**工序投入物** `processing`），而陀螺仪的步骤投入物
+  `create:cogwheel` / `create:shaft` 恰好是精密构件结果池里的副产物；于是「只下陀螺仪单」被
+  误判成「精密构件也有单」。同时「订单目标集」原本 = 过渡件 + 全部结果池（含投入侧废料
+  `cogwheel` / `shaft` / 起步原料 `golden_sheet`），执行仓为缺料自动补拉的 `ensureTask`
+  补给任务（`cogwheel` / `golden_sheet` 等）又反向把精密构件重新判成「有单」——形成
+  自持循环；精密构件随后分到并发名额、拉金板开工、抢到机器预留（`machine_reserved_by`），
+  把用户下的陀螺仪订单挤在一边。12-13 与 12-19 的日志里两条配方的 `capacity` 行
+  「remaining / delivered 逐刻相同」（如 R=2 D=8）正是两者源自**同一条陀螺仪任务**的指纹。
+- **修复**（`SequenceExecutionChamberBlockEntity`）：
+  - `taskTouches` 只认**任务根目标**（与 `hasGoalTask` 同口径），不再扫 `status.items()`；
+    另留 `taskMentions`（根目标或 `items()`）**仅**供 `computeOrderStartTimeFor` 判排队先后。
+  - 新增 `orderGoalItems(...)` = 过渡件 + 结果池 −（步骤级投入物 ∪ 起步原料），
+    用于 `orderedRecipes`、`remainingOrderUnitsFor`、`deliveredUnitsForRecipe`、`computeOrderStartTimeFor`；
+    `recipeGoalItems` 只保留给 `settledResultItems` 的「④ 未交付成品件」在制统计。
+  - `remainingOrderUnitsFor` 末尾：只要任务表读得到、配方可解析，没有任何活跃任务命中本配方
+    就返回 `NO_ORDER_READABLE(-2)`（原 `best < 0 && !hasGoalTask()` 会在「别的配方有单」时
+    把本配方留成 `-1` ⇒ 仍被算作候选并参与机器预留）。真正判不出来的情况仍走 `-1` 保守下限。
+  - 新增自检 `tools/selfcheck_round151_order_goal_scope.py`（40 条）：源码锚点 +
+    复刻 12-19 现场的新旧口径反例（只下陀螺仪：旧→精密构件 R/D 同值、抢到预留；
+    新→精密构件 `-2` / 名额 0 / 不参与预留，陀螺仪正常生产），并文档化 `andesite_alloy`
+    这类**同时是两条配方副产物**的共享废料任务仍会偶尔命中两边的已知残余风险。
+
+### 变更（轻质复合装甲块：质量与配方再调整）
+
+- **质量 0.25 → 0.1**：新增 `data/sable/physics_block_properties/rscc_lightweight_composite_armor.json`
+  （`priority: 1002`，高于 Sable 自带 `super_light.json` 的 `1001`；`selector` 直接指向本方块），
+  把 `sable:mass` 覆盖为 **0.1**（石头的 1/20）。`data/sable/tags/block/super_light.json` 仍保留
+  本方块，作为 0.25 的兜底；Sable 自己的文件未改动。Sable 按 `priority` 升序应用、后应用者
+  直接覆盖 `sable:mass`（已从 Sable 2.0.6 字节码核对）。
+- **配方 4 铁板 + 1 黏液球 → 64 块**：图案改为 `" I " / "ISI" / " I "`（上下左右 4 张
+  `create:iron_sheet` 包住中心 1 个 `minecraft:slime_ball`），产出从 4 块提高到 **64** 块；
+  折合 1/16 张铁板 / 块。
+- 同步更新中英 lang 帮助文本（质量比例 1/8 → 1/20，仍不写配方数字、保留「配方见 JEI」）、
+  README / README_en、`docs/ROUND148_LIGHTWEIGHT_ARMOR.md` 与 `selfcheck_round148` 断言。
+
 ## [1.2.5] - 2026-12-13
 
 ### 变更（第 149 轮：轻质复合装甲块配方）

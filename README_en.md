@@ -273,7 +273,7 @@ The mod currently registers **20 blocks** (17 machines + 3 frame blocks) and **3
 | Range Charger | `range_charger` | Powered by the RS network or FE; charges blocks and dropped items in range, and charges items carried by the player including Curios slots |
 | Separation Frame / Infinite Separation Frame | `separation_frame` / `infinite_separation_frame` | Right-click a cable, fluid pipe, RS input bus, RS output bus or RS external storage bus to freeze its connections as they are; sneak-right-click to remove. The normal version is consumed and refunded, the infinite version is neither |
 | Camouflage Frame | `camouflage_frame` | Right-click to wrap a cable, pipe, RS input bus, RS output bus or RS external storage bus with a shell; right-click with the same block to rotate it; sneak-right-click to take it off |
-| Lightweight Composite Armor | `lightweight_composite_armor` | Create Aeronautics building block: 1/8 the mass of stone (Sable `#sable:super_light` = 0.25) and not in the fragile list — it does not shatter on impact and does not let ships pass through; hardness 5.0 / blast resistance 1200, needs an iron pickaxe. 8 Iron Sheets + 1 Slimeball -> 4 |
+| Lightweight Composite Armor | `lightweight_composite_armor` | Create Aeronautics building block: 1/20 the mass of stone (Sable physics override `sable:mass` = 0.1; the `#sable:super_light` tag stays as a 0.25 fallback) and not in the fragile list — it does not shatter on impact and does not let ships pass through; hardness 5.0 / blast resistance 1200, needs an iron pickaxe. 4 Iron Sheets (north/south/east/west) + 1 Slimeball -> 64 |
 
 ### Items
 

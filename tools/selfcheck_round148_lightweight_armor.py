@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""第 148 轮自检：新增「轻质复合装甲块」+ 合成表（Create 航空学建材）。
+"""第 148 轮自检：新增「轻质复合装甲块」+ 合成表（Create 航空学建材；后续轮次改质量为 0.1、配方 4 铁板 → 64 块）。
 
 用户原话（2026-12-12 12:04）
 ----------------------------
@@ -10,15 +10,19 @@
 设计落点
 --------
 A. 方块本体：普通完整方块，硬度 5.0 / 爆炸抗性 1200 / 需铁镐（`needs_iron_tool`）。
-B. 「轻」：数据包 `data/sable/tags/block/super_light.json` 把它登记进 Sable 的 `#sable:super_light`
-   （Sable 自带 `super_light.json` 物理属性把 `sable:mass` 定为 0.25；石头是 2.0、木板 0.5）。
+B. 「轻」：`data/sable/physics_block_properties/rscc_lightweight_composite_armor.json` 以
+   `priority: 1002`（高于 Sable 自带 `super_light.json` 的 1001；Sable 按 priority 升序应用、
+   后应用者直接覆盖 `sable:mass`）把本方块质量定为 **0.1**（石头 2.0、木板 0.5）。
+   同时保留 `data/sable/tags/block/super_light.json` 的登记作为兜底（Sable 的 0.25）。
 C. 「撞不碎」：**不**实现 `BlockWithSubLevelCollisionCallback`、**不**进 `#sable:fragile`。
    Sable 只给 fragile 方块挂 `FragileBlockCallback`（撞击 4 m/s 以上才碎）；本方块是实体碰撞体，
    撞上去不会碎、飞行器也不会穿过去。
-D. 合成表：3×3「铁板包黏液球」→ 4 块（铁板 = Create 动力冲压机压制铁锭，黏液球 = 弹性缓冲芯材；
-   第 149 轮按用户要求由蜜脾改为黏液球，蜜脾不易量产）。
-E. 资源完整性：blockstate / 方块模型 / 物品模型 / 战利品表 / 贴图 / 双语 lang。
-F. 反例自证：把方块做成 fragile / 带碰撞回调 / Java 里写死质量，都必须判负。
+D. 合成表：3×3「上下左右 4 张铁板包 1 个黏液球」→ **64** 块（`" I " / "ISI" / " I "`；
+   铁板 = Create 动力冲压机压制铁锭，黏液球 = 弹性缓冲芯材；第 149 轮由蜜脾改为黏液球；
+   后续按用户要求由 8 铁板 → 4 块改为 4 铁板 → 64 块）。
+E. 资源完整性：blockstate / 方块模型 / 物品模型 / 战利品表 / 贴图 / 双语 lang（帮助文本不写配方数字）。
+F. 反例自证：把方块做成 fragile / 带碰撞回调 / Java 里写死质量 / 覆盖文件 selector、质量或优先级不对，
+   都必须判负。
 """
 
 from __future__ import annotations
@@ -69,6 +73,22 @@ def code_only(source: str) -> str:
     return re.sub(r"//[^\n]*", "", source)
 
 
+def sable_override_schema_ok(data) -> bool:
+    """专属物理属性覆盖文件：selector = 本方块、properties.sable:mass = 0.1（schema 同 Sable 自带文件）。"""
+    mass = data.get("properties", {}).get("sable:mass")
+    return (
+        data.get("selector") == "%s:%s" % (MODID, BLOCK_ID)
+        and isinstance(mass, (int, float))
+        and not isinstance(mass, bool)
+        and abs(float(mass) - 0.1) < 1e-9
+    )
+
+
+def sable_priority_ok(data) -> bool:
+    """priority 必须是 1002：Sable 按 priority 升序应用，1002 > super_light.json 的 1001。"""
+    return data.get("priority") == 1002
+
+
 main = read(MAIN)
 block_java = read(BLOCK_CLASS) if os.path.exists(BLOCK_CLASS) else ""
 block_code = code_only(block_java)
@@ -97,12 +117,20 @@ check("A7 已加入本模组创造标签页",
 # B/C. 轻 + 撞不碎（Sable 数据包属性）
 # ======================================================================================
 sable_tag = os.path.join(DATA, "sable", "tags", "block", "super_light.json")
-check("B1 已登记进 #sable:super_light（质量 0.25）", os.path.exists(sable_tag), "标签文件缺失")
+check("B1 已登记进 #sable:super_light（0.25 兜底）", os.path.exists(sable_tag), "标签文件缺失")
 if os.path.exists(sable_tag):
     data = read_json(sable_tag)
     check("B2 super_light 标签 replace=false 且包含本方块",
           data.get("replace") is False and data.get("values") == ["%s:%s" % (MODID, BLOCK_ID)],
           "内容不对：%r" % (data,))
+sable_props = os.path.join(DATA, "sable", "physics_block_properties", "rscc_lightweight_composite_armor.json")
+check("B3 专属物理属性覆盖文件存在", os.path.exists(sable_props), sable_props)
+if os.path.exists(sable_props):
+    override = read_json(sable_props)
+    check("B4 覆盖文件 selector=本方块 且 sable:mass=0.1",
+          sable_override_schema_ok(override), "内容不对：%r" % (override,))
+    check("B5 优先级 1002 高于 Sable super_light.json 的 1001（后应用者覆盖质量）",
+          sable_priority_ok(override), "priority 必须是 1002：%r" % (override.get("priority"),))
 check("C1 方块类没有实现 BlockWithSubLevelCollisionCallback（否则飞行器会穿过去）",
       "BlockWithSubLevelCollisionCallback" not in block_code, "不得实现碰撞回调")
 fragile = os.path.join(DATA, "sable", "tags", "block", "fragile.json")
@@ -118,14 +146,14 @@ check("D1 合成表存在", os.path.exists(recipe_path), recipe_path)
 if os.path.exists(recipe_path):
     recipe = read_json(recipe_path)
     check("D2 crafting_shaped", recipe.get("type") == "minecraft:crafting_shaped", "类型不对")
-    check("D3 3×3 铁板包黏液球",
-          recipe.get("pattern") == ["III", "ISI", "III"]
+    check("D3 上下左右 4 张铁板包 1 个黏液球（\" I \" / \"ISI\" / \" I \"）",
+          recipe.get("pattern") == [" I ", "ISI", " I "]
           and recipe.get("key", {}).get("I", {}).get("item") == "create:iron_sheet"
           and recipe.get("key", {}).get("S", {}).get("item") == "minecraft:slime_ball",
           "图案 / 材料不对：%r" % (recipe.get("pattern"),))
-    check("D4 产出 4 个本方块",
+    check("D4 产出 64 个本方块",
           recipe.get("result", {}).get("id") == "%s:%s" % (MODID, BLOCK_ID)
-          and recipe.get("result", {}).get("count") == 4, "产出不对")
+          and recipe.get("result", {}).get("count") == 64, "产出不对")
 
 # ======================================================================================
 # E. 资源完整性
@@ -168,6 +196,14 @@ en = read_json(asset("lang", "en_us.json"))
 key = "block.%s.%s" % (MODID, BLOCK_ID)
 check("E8 中英双语方块名", key in zh and key in en, "缺名字")
 check("E9 中英双语帮助文本", key + ".help" in zh and key + ".help" in en, "缺帮助文本")
+zh_help = zh.get(key + ".help", "")
+en_help = en.get(key + ".help", "")
+check("E9b 帮助文本不写旧配方数字 / 旧质量比例，保留「配方见 JEI / See JEI」",
+      "8 张铁板" not in zh_help and "8 Iron Sheets" not in en_help
+      and "1/8" not in zh_help and "1/8" not in en_help
+      and "1/20" in zh_help and "1/20" in en_help
+      and "配方见 JEI" in zh_help and "See JEI" in en_help,
+      "帮助文本残留旧配方 / 旧质量比例：%r / %r" % (zh_help, en_help))
 pickaxe = os.path.join(DATA, "minecraft", "tags", "block", "mineable", "pickaxe.json")
 check("E10 可被镐挖掘", "%s:%s" % (MODID, BLOCK_ID) in read(pickaxe), "不在 mineable/pickaxe")
 needs_iron = os.path.join(DATA, "minecraft", "tags", "block", "needs_iron_tool.json")
@@ -202,11 +238,21 @@ check("F3 反例：把方块登记成 fragile 必须判负",
       tags_fragile('"values": ["rs_create_compat:lightweight_composite_armor"], "tag": "#sable:fragile"'),
       "反例没有被识别")
 
+
+check("F4 反例：覆盖文件 selector / 质量 / 优先级不对都必须判负",
+      not sable_override_schema_ok({"priority": 1002, "selector": "minecraft:stone",
+                                    "properties": {"sable:mass": 0.1}})
+      and not sable_override_schema_ok({"priority": 1002, "selector": "%s:%s" % (MODID, BLOCK_ID),
+                                        "properties": {"sable:mass": 0.25}})
+      and not sable_priority_ok({"priority": 1001, "selector": "%s:%s" % (MODID, BLOCK_ID),
+                                 "properties": {"sable:mass": 0.1}}),
+      "反例没有被识别")
+
 # ======================================================================================
 # 汇总
 # ======================================================================================
 print("=" * 78)
-print("第 148 轮自检：轻质复合装甲块 + 合成表（航空学建材）")
+print("第 148 轮自检：轻质复合装甲块 + 合成表（航空学建材；质量为 0.1、配方 4 铁板 → 64 块）")
 print("=" * 78)
 for name, ok, detail in checks:
     print(("  OK   " if ok else "  FAIL ") + name + (("  —— " + detail) if detail and not ok else ""))

@@ -237,8 +237,9 @@ check("模型: 正常完成（RETURNING 且已交付满 5/5）⇒ 旧口径 rema
       "新口径在循环里先得到 -1（没有活订单），随后由「读得到但无需求 ⇒ NO_ORDER_READABLE」升级为 -2"
       "（= 一件都不放行，与 0 的行为等价）",
       remaining(done_task, True) == -1 and remaining(done_task, False) == 0)
-check("锚点: 上述升级确实存在（remainingOrderUnitsFor 末尾的 best < 0 && !hasGoalTask() → NO_ORDER_READABLE）",
-      "if (best < 0L && !hasGoalTask()) {" in (method_slice(
+check("锚点: 上述升级确实存在（remainingOrderUnitsFor 末尾的 best < 0L → NO_ORDER_READABLE）"
+      "（第 151 轮收紧：本配方无任务命中即无需求，不再被「别的配方有单」拖在 -1）",
+      "if (best < 0L) {" in (method_slice(
           chamber, "private long remainingOrderUnitsFor(final String recipeId) {") or "")
       and "return NO_ORDER_READABLE;" in (method_slice(
           chamber, "private long remainingOrderUnitsFor(final String recipeId) {") or ""))

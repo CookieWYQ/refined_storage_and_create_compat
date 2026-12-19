@@ -12,9 +12,11 @@ import net.minecraft.world.level.block.Block;
  * <h2>「轻 + 撞不碎」是怎么实现的（一行 Java 逻辑都没有）</h2>
  * <p>两条都完全由数据包交给 Sable 的物理属性系统决定，方块类只负责「我是个普通完整方块」：</p>
  * <ul>
- *     <li><b>轻</b>：{@code data/sable/tags/block/super_light.json} 把它登记进
- *     {@code #sable:super_light}，Sable 的 {@code super_light.json} 物理属性把
- *     {@code sable:mass} 定为 <b>0.25</b>（石头 = 2.0、木板 = 0.5、羊毛 = 0.25）。</li>
+ *     <li><b>轻</b>：{@code data/sable/physics_block_properties/rscc_lightweight_composite_armor.json}
+ *     以 {@code priority: 1002}（高于 Sable {@code super_light.json} 的 1001）直接覆盖本方块，
+ *     把 {@code sable:mass} 定为 <b>0.1</b>（石头 = 2.0、木板 = 0.5、羊毛 = 0.25）。
+ *     同时它仍登记在 {@code #sable:super_light}（{@code data/sable/tags/block/super_light.json}）
+ *     作为兜底：覆盖文件缺失时，Sable 的 {@code super_light.json} 会给出 0.25。</li>
  *     <li><b>撞不碎</b>：Sable 只在方块带 {@code #sable:fragile}（或自己实现
  *     {@code BlockWithSubLevelCollisionCallback}）时才注册碰撞破碎回调
  *     {@code FragileBlockCallback}（阈值 4 m/s）。本方块<b>既不在 fragile 标签里，也不实现回调</b>，

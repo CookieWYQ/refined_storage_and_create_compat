@@ -728,7 +728,8 @@ public class RS_Create_Compat {
 
     // ========== 轻质复合装甲块（第 147 轮新增：Create 航空学建材） ==========
     // 用户要「又轻、撞不碎」的建材。行为本身是普通完整方块：轻 / 撞不碎全部交给 Sable 的
-    // 数据包物理属性 —— data/sable/tags/block/super_light.json 把质量定成 0.25，
+    // 数据包物理属性 —— data/sable/physics_block_properties/rscc_lightweight_composite_armor.json
+    // 以 priority 1002 把质量覆盖成 0.1（data/sable/tags/block/super_light.json 仍保留作 0.25 兜底），
     // 且不进 #sable:fragile、不实现 BlockWithSubLevelCollisionCallback（原因见方块类 javadoc）。
     public static final DeferredBlock<cretae.cookiewyq.rs_create_compat.block.LightweightCompositeArmorBlock>
         LIGHTWEIGHT_COMPOSITE_ARMOR_BLOCK =

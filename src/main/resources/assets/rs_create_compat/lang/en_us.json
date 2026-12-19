@@ -160,7 +160,7 @@
   "block.rs_create_compat.intermediate_cache": "Intermediate Cache Warehouse",
   "block.rs_create_compat.intermediate_cache.help": "Once networked, its 27 disk slots become a shared intermediate cache for all chambers.",
   "block.rs_create_compat.lightweight_composite_armor": "Lightweight Composite Armor",
-  "block.rs_create_compat.lightweight_composite_armor.help": "Aeronautics building block: 1/8 the mass of stone and does not shatter on impact; obsidian-level hardness (iron pickaxe). See JEI for the recipe.",
+  "block.rs_create_compat.lightweight_composite_armor.help": "Aeronautics building block: 1/20 the mass of stone and does not shatter on impact; obsidian-level hardness (iron pickaxe). See JEI for the recipe.",
   "block.rs_create_compat.network_resource_receiver": "Network Resource Receiver",
   "block.rs_create_compat.network_resource_receiver.help": "Name it once networked; pushes its cache into the container it faces.",
   "block.rs_create_compat.network_resource_requester": "Network Resource Requester",

@@ -153,8 +153,9 @@ has(chamber, "private static final long NO_ORDER_READABLE = -2L;",
     "锚点: 「读得到、但没有需求」是一个独立的哨兵值（-2），不再与 -1（判不出来）混为一谈")
 has(chamber, "return NO_ORDER_READABLE;",
     "锚点: 只有「任务表读得到 + 本仓整条产线确实没有订单」才升级成 -2")
-has(chamber, "if (best < 0L && !hasGoalTask()) {",
-    "锚点: 判据与既有的开闸判据 hasGoalTask() 同源（绝不新造第二套「有没有订单」口径）")
+has(chamber, "if (best < 0L) {",
+    "锚点: 本配方没有任何活跃任务命中 ⇒ 读得到、但没有需求（第 151 轮：不再要求整仓 hasGoalTask() 为假，"
+    "多配方仓里「别的配方有单」不会让本配方拿到 -1 的保守名额）")
 has(chamber, "if (networkForNoOrder != null",
     "锚点: 再断言一次「网络 / 自动合成组件读得到」—— 绝不把「判不出来」误判成「没需求」")
 has(chamber, "if (remaining == NO_ORDER_READABLE) {",

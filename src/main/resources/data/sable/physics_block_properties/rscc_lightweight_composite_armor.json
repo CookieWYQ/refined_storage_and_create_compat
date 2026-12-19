@@ -1,0 +1,7 @@
+{
+  "priority": 1002,
+  "selector": "rs_create_compat:lightweight_composite_armor",
+  "properties": {
+    "sable:mass": 0.1
+  }
+}
